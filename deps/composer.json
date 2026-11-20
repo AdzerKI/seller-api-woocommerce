@@ -1,5 +1,5 @@
 {
-    "name": "opotopo/woocommerce-seller-api-deps",
+    "name": "opotopo/seller-api-woocommerce-deps",
     "description": "Зависимости рантайма модуля WooCommerce до сборки php-scoper",
     "type": "project",
     "license": "MIT",

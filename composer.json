@@ -1,5 +1,5 @@
 {
-    "name": "opotopo/woocommerce-seller-api",
+    "name": "opotopo/seller-api-woocommerce",
     "description": "Выгрузка каталога магазина WooCommerce на площадку ОПОТОПО через Seller API",
     "type": "wordpress-plugin",
     "license": "MIT",
@@ -12,7 +12,7 @@
         "marketplace"
     ],
     "support": {
-        "source": "https://github.com/AdzerKI/woocommerce-seller-api"
+        "source": "https://github.com/AdzerKI/seller-api-woocommerce"
     },
     "require": {
         "php": "^8.2"

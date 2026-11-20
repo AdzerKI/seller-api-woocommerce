@@ -1,6 +1,6 @@
 Документ для владельца магазина на WooCommerce.
 
-# opotopo/woocommerce-seller-api
+# opotopo/seller-api-woocommerce
 
 Выгрузка каталога магазина WooCommerce на площадку ОПОТОПО через Seller API: товары, варианты и остатки при изменении и по расписанию.
 

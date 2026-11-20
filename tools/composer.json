@@ -1,5 +1,5 @@
 {
-    "name": "opotopo/woocommerce-seller-api-tools",
+    "name": "opotopo/seller-api-woocommerce-tools",
     "description": "Сборка зависимостей модуля WooCommerce",
     "type": "project",
     "license": "MIT",
