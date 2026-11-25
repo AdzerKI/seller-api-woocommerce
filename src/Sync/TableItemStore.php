@@ -17,12 +17,12 @@ final class TableItemStore implements ItemStore
     public function load(string $catalog): array
     {
         global $wpdb;
-        $table = Schema::table(Schema::ITEMS);
         $states = [];
         $after = 0;
         do {
             $rows = $wpdb->get_results($wpdb->prepare(
-                "SELECT * FROM {$table} WHERE catalog = %s AND id > %d ORDER BY id LIMIT %d",
+                'SELECT * FROM %i WHERE catalog = %s AND id > %d ORDER BY id LIMIT %d',
+                Schema::table(Schema::ITEMS),
                 $catalog,
                 $after,
                 self::PAGE,
@@ -46,7 +46,10 @@ final class TableItemStore implements ItemStore
 
     public function save(string $catalog, ItemState $state): void
     {
-        Upsert::row(Schema::table(Schema::ITEMS), ['catalog' => $catalog, 'model_key' => $state->key], [
+        global $wpdb;
+        $wpdb->replace(Schema::table(Schema::ITEMS), [
+            'catalog' => $catalog,
+            'model_key' => $state->key,
             'sku' => $state->sku,
             'advertisement_id' => $state->advertisementId,
             'fingerprint' => $state->fingerprint,
@@ -62,18 +65,21 @@ final class TableItemStore implements ItemStore
         if ($keys === []) {
             return;
         }
-        $table = Schema::table(Schema::ITEMS);
-        $placeholders = implode(',', array_fill(0, count($keys), '%s'));
-        $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE catalog = %s AND model_key IN ({$placeholders})", $catalog, ...$keys));
+        $wpdb->query($wpdb->prepare(
+            'DELETE FROM %i WHERE catalog = %s AND model_key IN ('.implode(',', array_fill(0, count($keys), '%s')).')',
+            Schema::table(Schema::ITEMS),
+            $catalog,
+            ...$keys,
+        ));
     }
 
     public function keyOf(string $catalog, string $advertisementId): ?string
     {
         global $wpdb;
-        $table = Schema::table(Schema::ITEMS);
 
         return $wpdb->get_var($wpdb->prepare(
-            "SELECT model_key FROM {$table} WHERE advertisement_id = %s AND catalog = %s LIMIT 1",
+            'SELECT model_key FROM %i WHERE advertisement_id = %s AND catalog = %s LIMIT 1',
+            Schema::table(Schema::ITEMS),
             $advertisementId,
             $catalog,
         ));
@@ -85,11 +91,12 @@ final class TableItemStore implements ItemStore
     public function failures(string $catalog): array
     {
         global $wpdb;
-        $table = Schema::table(Schema::ITEMS);
 
         return $wpdb->get_results($wpdb->prepare(
-            "SELECT model_key, sku, error, error_details FROM {$table} WHERE catalog = %s AND error IS NOT NULL ORDER BY id",
+            'SELECT model_key, sku, error, error_details FROM %i WHERE catalog = %s AND error IS NOT NULL ORDER BY id LIMIT %d',
+            Schema::table(Schema::ITEMS),
             $catalog,
+            self::LISTED_FAILURES,
         ), ARRAY_A);
     }
 }

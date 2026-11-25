@@ -6,6 +6,7 @@ use Opotopo\SellerApi\WooCommerce\Catalog\VariantRecord;
 use Opotopo\SellerApi\WooCommerce\Lock;
 use Opotopo\SellerApi\WooCommerce\Plugin;
 use Opotopo\SellerApi\WooCommerce\Sync\TableItemStore;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Currency;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\SellerApiClient;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\FulfillmentStatusChanged;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\PurchaseCreated;
@@ -71,7 +72,7 @@ final class PlatformOrders
             return;
         }
         if (! Lock::acquire(self::LOCK.$event->fulfillmentId, self::LOCK_WAIT)) {
-            throw new RuntimeException('Fulfillment '.$event->fulfillmentId.' is locked');
+            throw new RuntimeException('Fulfillment '.esc_html($event->fulfillmentId).' is locked');
         }
         try {
             if (self::order($event->fulfillmentId) === null) {
@@ -86,8 +87,8 @@ final class PlatformOrders
     {
         $order = new WC_Order;
         $order->set_created_via(self::SOURCE);
-        $order->set_currency($fulfillment['currency']);
-        $order->set_payment_method_title(__('OPOTOPO', Plugin::TEXT_DOMAIN));
+        $order->set_currency(Currency::PLATFORM);
+        $order->set_payment_method_title(__('OPOTOPO', 'opotopo-seller-api'));
         foreach ($fulfillment['items'] as $line) {
             $order->add_item($this->line($line));
         }
@@ -108,7 +109,8 @@ final class PlatformOrders
         $order->set_status(self::ACTIVE_STATUS);
         $order->save();
         $order->add_order_note(implode("\n", array_filter([
-            sprintf(__('OPOTOPO order %s', Plugin::TEXT_DOMAIN), $fulfillment['orderId']),
+            /* translators: %s: OPOTOPO order number */
+            sprintf(__('OPOTOPO order %s', 'opotopo-seller-api'), $fulfillment['orderId']),
             self::method($fulfillment['method']),
             $fulfillment['carrierPointName'] ?? $fulfillment['pickupLocationName'] ?? null,
         ])));
@@ -166,7 +168,7 @@ final class PlatformOrders
         wc_create_refund([
             'order_id' => $order->get_id(),
             'amount' => $item->get_total(),
-            'reason' => __('Purchase revoked on OPOTOPO', Plugin::TEXT_DOMAIN),
+            'reason' => __('Purchase revoked on OPOTOPO', 'opotopo-seller-api'),
             'line_items' => [$itemId => ['qty' => $item->get_quantity(), 'refund_total' => $item->get_total()]],
             'refund_payment' => false,
             'restock_items' => true,
@@ -219,7 +221,8 @@ final class PlatformOrders
         $order->update_meta_data(self::STATUS_META, $status);
         $order->set_status(
             self::STATUSES[$status] ?? self::ACTIVE_STATUS,
-            sprintf(__('OPOTOPO status: %s', Plugin::TEXT_DOMAIN), self::status($status)),
+            /* translators: %s: OPOTOPO order status */
+            sprintf(__('OPOTOPO status: %s', 'opotopo-seller-api'), self::status($status)),
         );
         $order->save();
     }
@@ -227,23 +230,23 @@ final class PlatformOrders
     public static function method(string $method): string
     {
         return match ($method) {
-            'COURIER' => __('Seller delivery', Plugin::TEXT_DOMAIN),
-            'SELLER_PICKUP' => __('Pickup', Plugin::TEXT_DOMAIN),
-            'CARRIER_DELIVERY' => __('Carrier delivery to the address', Plugin::TEXT_DOMAIN),
-            'CARRIER_POINT' => __('Carrier pickup point', Plugin::TEXT_DOMAIN),
-            default => __('Digital delivery', Plugin::TEXT_DOMAIN),
+            'COURIER' => __('Seller delivery', 'opotopo-seller-api'),
+            'SELLER_PICKUP' => __('Pickup', 'opotopo-seller-api'),
+            'CARRIER_DELIVERY' => __('Carrier delivery to the address', 'opotopo-seller-api'),
+            'CARRIER_POINT' => __('Carrier pickup point', 'opotopo-seller-api'),
+            default => __('Digital delivery', 'opotopo-seller-api'),
         };
     }
 
     public static function status(string $status): string
     {
         return match ($status) {
-            'PENDING' => __('awaiting shipment', Plugin::TEXT_DOMAIN),
-            'SHIPPED' => __('shipped', Plugin::TEXT_DOMAIN),
-            'READY_FOR_PICKUP' => __('ready for pickup', Plugin::TEXT_DOMAIN),
-            'DELIVERED' => __('delivered', Plugin::TEXT_DOMAIN),
-            'RECEIVED' => __('received by the buyer', Plugin::TEXT_DOMAIN),
-            'CANCELLED' => __('cancelled', Plugin::TEXT_DOMAIN),
+            'PENDING' => __('awaiting shipment', 'opotopo-seller-api'),
+            'SHIPPED' => __('shipped', 'opotopo-seller-api'),
+            'READY_FOR_PICKUP' => __('ready for pickup', 'opotopo-seller-api'),
+            'DELIVERED' => __('delivered', 'opotopo-seller-api'),
+            'RECEIVED' => __('received by the buyer', 'opotopo-seller-api'),
+            'CANCELLED' => __('cancelled', 'opotopo-seller-api'),
             default => $status,
         };
     }

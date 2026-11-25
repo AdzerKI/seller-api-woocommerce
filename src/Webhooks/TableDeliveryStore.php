@@ -25,9 +25,8 @@ final class TableDeliveryStore implements DeliveryStore
     public function processed(string $webhookId): bool
     {
         global $wpdb;
-        $table = Schema::table(Schema::DELIVERIES);
 
-        return $wpdb->get_var($wpdb->prepare("SELECT 1 FROM {$table} WHERE webhook_id = %s", $webhookId)) !== null;
+        return $wpdb->get_var($wpdb->prepare('SELECT 1 FROM %i WHERE webhook_id = %s', Schema::table(Schema::DELIVERIES), $webhookId)) !== null;
     }
 
     public function markProcessed(string $webhookId): void
@@ -35,7 +34,7 @@ final class TableDeliveryStore implements DeliveryStore
         global $wpdb;
         $table = Schema::table(Schema::DELIVERIES);
         $now = time();
-        $wpdb->query($wpdb->prepare("DELETE FROM {$table} WHERE processed_at < %d", $now - self::TTL));
-        $wpdb->query($wpdb->prepare("INSERT IGNORE INTO {$table} (webhook_id, processed_at) VALUES (%s, %d)", $webhookId, $now));
+        $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE processed_at < %d', $table, $now - self::TTL));
+        $wpdb->query($wpdb->prepare('INSERT IGNORE INTO %i (webhook_id, processed_at) VALUES (%s, %d)', $table, $webhookId, $now));
     }
 }

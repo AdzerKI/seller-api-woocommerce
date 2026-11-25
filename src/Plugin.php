@@ -23,8 +23,6 @@ use WP_REST_Response;
 
 final class Plugin
 {
-    public const TEXT_DOMAIN = 'opotopo-seller-api';
-
     public const GROUP = 'opotopo-seller-api';
 
     public const SYNC_HOOK = 'opotopo_seller_api_sync';
@@ -141,7 +139,7 @@ final class Plugin
     {
         register_activation_hook($this->file, [Schema::class, 'upgrade']);
         add_action('before_woocommerce_init', fn () => FeaturesUtil::declare_compatibility('custom_order_tables', $this->file, true));
-        add_action('init', fn () => load_plugin_textdomain(self::TEXT_DOMAIN, false, dirname(plugin_basename($this->file)).'/languages'));
+        add_action('init', fn () => load_plugin_textdomain('opotopo-seller-api', false, dirname(plugin_basename($this->file)).'/languages'));
         add_action('plugins_loaded', [Schema::class, 'upgrade']);
         add_action('action_scheduler_init', [self::class, 'schedule']);
         add_action(self::SYNC_HOOK, [$this, 'sync']);

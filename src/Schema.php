@@ -75,7 +75,7 @@ final class Schema
     {
         global $wpdb;
         foreach (self::TABLES as $name) {
-            $wpdb->query('DROP TABLE IF EXISTS '.self::table($name));
+            $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', self::table($name)));
         }
     }
 }

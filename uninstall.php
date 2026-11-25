@@ -10,9 +10,7 @@ require_once __DIR__.'/vendor-prefixed/vendor/autoload.php';
 require_once __DIR__.'/vendor/autoload.php';
 
 Schema::drop();
-foreach (Settings::OPTIONS as $option) {
-    delete_option($option);
-}
+array_map('delete_option', Settings::OPTIONS);
 if (function_exists('as_unschedule_all_actions')) {
     as_unschedule_all_actions('', [], Plugin::GROUP);
 }

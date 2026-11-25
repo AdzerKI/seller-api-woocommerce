@@ -21,6 +21,8 @@ final class Lock
 
     public static function name(string $name): string
     {
-        return self::PREFIX.md5($name);
+        global $wpdb;
+
+        return self::PREFIX.md5(DB_NAME.'.'.$wpdb->prefix.$name);
     }
 }

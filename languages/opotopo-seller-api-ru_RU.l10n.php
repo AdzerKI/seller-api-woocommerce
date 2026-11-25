@@ -46,6 +46,7 @@ return [
         'You are not allowed to download shipment documents.' => 'Недостаточно прав для скачивания документов отправления.',
         'The order has no such shipment document.' => 'У заказа нет такого документа отправления.',
         'Place %d: enter the weight and all three dimensions.' => 'Место %d: укажите вес и все три габарита.',
+        'Enter the tracking number.' => 'Укажите трек-номер.',
         'The OPOTOPO order could not be read: %s' => 'Не удалось прочитать заказ ОПОТОПО: %s',
         'Hand over by %s' => 'Передать до %s',
         'Cancellation reason' => 'Причина отмены',

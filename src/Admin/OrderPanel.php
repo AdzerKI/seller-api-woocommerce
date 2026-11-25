@@ -6,6 +6,7 @@ use Opotopo\SellerApi\WooCommerce\Orders\PlatformOrders;
 use Opotopo\SellerApi\WooCommerce\Plugin;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\DispatchForm;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\InvalidPlace;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\MissingTrackingNumber;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Problem;
 use OpotopoSellerApiVendor\Psr\Http\Message\StreamInterface;
 use Throwable;
@@ -72,7 +73,7 @@ final class OrderPanel
     {
         $order = $object instanceof WP_Post ? wc_get_order($object->ID) : $object;
         if ($order instanceof WC_Order && PlatformOrders::fulfillmentId($order) !== '') {
-            add_meta_box(self::BOX, __('OPOTOPO', Plugin::TEXT_DOMAIN), fn () => $this->render($order), $screen, 'normal', 'high');
+            add_meta_box(self::BOX, __('OPOTOPO', 'opotopo-seller-api'), fn () => $this->render($order), $screen, 'normal', 'high');
         }
     }
 
@@ -90,7 +91,8 @@ final class OrderPanel
                 default => null,
             };
         } catch (Throwable $failure) {
-            WC_Admin_Meta_Boxes::add_error(sprintf(__('OPOTOPO refused the action: %s', Plugin::TEXT_DOMAIN), Problem::message($failure)));
+            /* translators: %s: reason OPOTOPO gave for the refusal */
+            WC_Admin_Meta_Boxes::add_error(sprintf(__('OPOTOPO refused the action: %s', 'opotopo-seller-api'), Problem::message($failure)));
         }
     }
 
@@ -104,7 +106,7 @@ final class OrderPanel
     public function download(): void
     {
         if (! current_user_can(self::CAPABILITY)) {
-            wp_die(esc_html__('You are not allowed to download shipment documents.', Plugin::TEXT_DOMAIN), 403);
+            wp_die(esc_html__('You are not allowed to download shipment documents.', 'opotopo-seller-api'), 403);
         }
         check_admin_referer(self::DOCUMENT_REQUEST);
         $order = wc_get_order(absint($_GET['order'] ?? 0));
@@ -115,13 +117,13 @@ final class OrderPanel
             wp_die(esc_html(Problem::message($failure)), 502);
         }
         if ($document === null) {
-            wp_die(esc_html__('The order has no such shipment document.', Plugin::TEXT_DOMAIN), 404);
+            wp_die(esc_html__('The order has no such shipment document.', 'opotopo-seller-api'), 404);
         }
         nocache_headers();
         header('Content-Type: application/pdf');
         header('Content-Disposition: attachment; filename="'.strtolower($type).'-'.$order->get_order_number().'.pdf"');
         while (! $document->eof()) {
-            echo $document->read(self::CHUNK);
+            echo $document->read(self::CHUNK); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- PDF file body.
         }
         exit;
     }
@@ -146,7 +148,12 @@ final class OrderPanel
                 fn (float $dimension) => wc_get_dimension($dimension, self::DIMENSION_UNIT),
             );
         } catch (InvalidPlace $place) {
-            WC_Admin_Meta_Boxes::add_error(sprintf(__('Place %d: enter the weight and all three dimensions.', Plugin::TEXT_DOMAIN), $place->number));
+            /* translators: %d: number of the shipment place */
+            WC_Admin_Meta_Boxes::add_error(sprintf(__('Place %d: enter the weight and all three dimensions.', 'opotopo-seller-api'), $place->number));
+
+            return;
+        } catch (MissingTrackingNumber) {
+            WC_Admin_Meta_Boxes::add_error(__('Enter the tracking number.', 'opotopo-seller-api'));
 
             return;
         }
@@ -173,7 +180,8 @@ final class OrderPanel
         $fulfillment = $this->read($order);
         if ($fulfillment === null) {
             echo '<div class="notice notice-error inline"><p>'.esc_html(sprintf(
-                __('The OPOTOPO order could not be read: %s', Plugin::TEXT_DOMAIN),
+                /* translators: %s: reason the order could not be read */
+                __('The OPOTOPO order could not be read: %s', 'opotopo-seller-api'),
                 Problem::message($this->failures[$order->get_id()]),
             )).'</p></div>';
 
@@ -187,7 +195,8 @@ final class OrderPanel
         }
         if (in_array('DISPATCH', $available, true) && isset($fulfillment['dispatchDueAt'])) {
             echo '<p>'.esc_html(sprintf(
-                __('Hand over by %s', Plugin::TEXT_DOMAIN),
+                /* translators: %s: hand-over deadline date and time */
+                __('Hand over by %s', 'opotopo-seller-api'),
                 wp_date(get_option('date_format').' '.get_option('time_format'), strtotime($fulfillment['dispatchDueAt'])),
             )).'</p>';
         }
@@ -196,7 +205,7 @@ final class OrderPanel
         }
         if (in_array('DISPATCH', $available, true)) {
             match (true) {
-                $method === DispatchForm::OWN_DELIVERY => self::tracking($fulfillment),
+                $method === DispatchForm::OWN_DELIVERY => self::tracking(),
                 in_array($method, DispatchForm::CARRIER, true) => $this->carrier($order, $fulfillment),
                 default => null,
             };
@@ -204,32 +213,35 @@ final class OrderPanel
                 .esc_html(self::dispatchLabel($method)).'</button></p>';
         }
         if (in_array('CANCEL', $available, true)) {
-            echo '<p><label for="'.esc_attr(self::CANCEL_REASON).'">'.esc_html__('Cancellation reason', Plugin::TEXT_DOMAIN).'</label><br>'
+            echo '<p><label for="'.esc_attr(self::CANCEL_REASON).'">'.esc_html__('Cancellation reason', 'opotopo-seller-api').'</label><br>'
                 .'<textarea class="large-text" rows="2" id="'.esc_attr(self::CANCEL_REASON).'" name="'.esc_attr(self::CANCEL_REASON).'"></textarea></p>'
                 .'<p><button type="submit" class="button" name="'.esc_attr(self::ACTION).'" value="'.esc_attr(self::CANCEL).'">'
-                .esc_html__('Cancel the order on OPOTOPO', Plugin::TEXT_DOMAIN).'</button></p>';
+                .esc_html__('Cancel the order on OPOTOPO', 'opotopo-seller-api').'</button></p>';
         }
     }
 
     private function documents(WC_Order $order): void
     {
-        $labels = ['LABEL' => __('Label', Plugin::TEXT_DOMAIN), 'WAYBILL' => __('Waybill', Plugin::TEXT_DOMAIN)];
-        $links = array_map(fn (string $type) => '<a class="button" href="'.esc_url(wp_nonce_url(add_query_arg(
-            ['action' => self::DOCUMENT_REQUEST, 'order' => $order->get_id(), 'type' => $type],
-            admin_url('admin-post.php'),
-        ), self::DOCUMENT_REQUEST)).'">'.esc_html($labels[$type]).'</a>', DispatchForm::DOCUMENTS);
-        echo '<p>'.implode(' ', $links).'</p>';
+        $labels = ['LABEL' => __('Label', 'opotopo-seller-api'), 'WAYBILL' => __('Waybill', 'opotopo-seller-api')];
+        echo '<p>';
+        foreach (DispatchForm::DOCUMENTS as $type) {
+            echo '<a class="button" href="'.esc_url(wp_nonce_url(add_query_arg(
+                ['action' => self::DOCUMENT_REQUEST, 'order' => $order->get_id(), 'type' => $type],
+                admin_url('admin-post.php'),
+            ), self::DOCUMENT_REQUEST)).'">'.esc_html($labels[$type]).'</a> ';
+        }
+        echo '</p>';
     }
 
-    private static function tracking(array $fulfillment): void
+    private static function tracking(): void
     {
         foreach ([
-            self::CARRIER_NAME => [__('Delivery service', Plugin::TEXT_DOMAIN), 'text', false],
-            self::TRACKING_NUMBER => [__('Tracking number', Plugin::TEXT_DOMAIN), 'text', $fulfillment['trackingRequired']],
-            self::TRACKING_URL => [__('Tracking address', Plugin::TEXT_DOMAIN), 'url', false],
-        ] as $name => [$label, $type, $required]) {
+            self::CARRIER_NAME => [__('Delivery service', 'opotopo-seller-api'), 'text'],
+            self::TRACKING_NUMBER => [__('Tracking number', 'opotopo-seller-api'), 'text'],
+            self::TRACKING_URL => [__('Tracking address', 'opotopo-seller-api'), 'url'],
+        ] as $name => [$label, $type]) {
             echo '<p><label for="'.esc_attr($name).'">'.esc_html($label).'</label><br>'
-                .'<input class="regular-text" type="'.esc_attr($type).'" id="'.esc_attr($name).'" name="'.esc_attr($name).'"'.($required ? ' required' : '').'></p>';
+                .'<input class="regular-text" type="'.esc_attr($type).'" id="'.esc_attr($name).'" name="'.esc_attr($name).'"></p>';
         }
     }
 
@@ -240,50 +252,62 @@ final class OrderPanel
         } catch (Throwable $failure) {
             $points = [];
             echo '<div class="notice notice-warning inline"><p>'.esc_html(sprintf(
-                __('Drop-off points could not be read: %s', Plugin::TEXT_DOMAIN),
+                /* translators: %s: reason the drop-off points could not be read */
+                __('Drop-off points could not be read: %s', 'opotopo-seller-api'),
                 Problem::message($failure),
             )).'</p></div>';
         }
-        echo '<p><label for="'.esc_attr(self::DROP_OFF_POINT).'">'.esc_html__('Hand over to the carrier', Plugin::TEXT_DOMAIN).'</label><br>'
+        echo '<p><label for="'.esc_attr(self::DROP_OFF_POINT).'">'.esc_html__('Hand over to the carrier', 'opotopo-seller-api').'</label><br>'
             .'<select id="'.esc_attr(self::DROP_OFF_POINT).'" name="'.esc_attr(self::DROP_OFF_POINT).'">'
-            .'<option value="">'.esc_html__('Carrier courier pickup', Plugin::TEXT_DOMAIN).'</option>';
+            .'<option value="">'.esc_html__('Carrier courier pickup', 'opotopo-seller-api').'</option>';
         foreach ($points as $point) {
             echo '<option value="'.esc_attr($point['externalId']).'">'.esc_html(implode(' — ', array_filter([$point['name'] ?? null, $point['addressLine'] ?? null]))).'</option>';
         }
         echo '</select></p>';
         wp_enqueue_script(self::SCRIPT, $this->plugin->url(self::SCRIPT_PATH), [], $this->plugin->version(), true);
+        echo '<div data-opotopo-places><p>'.esc_html__('Without places, every unit ships as its own place with the product package.', 'opotopo-seller-api').'</p>';
+        self::place($fulfillment, '0', '1');
+        echo '<template>';
+        self::place($fulfillment, self::INDEX, self::NUMBER);
+        echo '</template></div>'
+            .'<p><button type="button" class="button" data-opotopo-add-place>'.esc_html__('Add place', 'opotopo-seller-api').'</button></p>';
+    }
+
+    private static function place(array $fulfillment, string $index, string $number): void
+    {
         $weightUnit = get_option('woocommerce_weight_unit');
         $dimensionUnit = get_option('woocommerce_dimension_unit');
-        $place = '<fieldset data-opotopo-place><legend>'.esc_html(sprintf(__('Place %s', Plugin::TEXT_DOMAIN), self::NUMBER)).'</legend><p>';
+        /* translators: %s: number of the shipment place */
+        echo '<fieldset data-opotopo-place><legend>'.esc_html(sprintf(__('Place %s', 'opotopo-seller-api'), $number)).'</legend><p>';
         foreach (DispatchForm::SIZES as $size) {
             $label = match ($size) {
-                'weight' => sprintf(__('Weight, %s', Plugin::TEXT_DOMAIN), $weightUnit),
-                'length' => sprintf(__('Length, %s', Plugin::TEXT_DOMAIN), $dimensionUnit),
-                'width' => sprintf(__('Width, %s', Plugin::TEXT_DOMAIN), $dimensionUnit),
-                'height' => sprintf(__('Height, %s', Plugin::TEXT_DOMAIN), $dimensionUnit),
+                /* translators: %s: weight unit */
+                'weight' => sprintf(__('Weight, %s', 'opotopo-seller-api'), $weightUnit),
+                /* translators: %s: dimension unit */
+                'length' => sprintf(__('Length, %s', 'opotopo-seller-api'), $dimensionUnit),
+                /* translators: %s: dimension unit */
+                'width' => sprintf(__('Width, %s', 'opotopo-seller-api'), $dimensionUnit),
+                /* translators: %s: dimension unit */
+                'height' => sprintf(__('Height, %s', 'opotopo-seller-api'), $dimensionUnit),
             };
-            $place .= '<label>'.esc_html($label).' <input class="small-text" type="number" min="0" step="any" name="'
-                .esc_attr(self::PLACES.'['.self::INDEX.']['.$size.']').'"></label> ';
+            echo '<label>'.esc_html($label).' <input class="small-text" type="number" min="0" step="any" name="'
+                .esc_attr(self::PLACES.'['.$index.']['.$size.']').'"></label> ';
         }
-        $place .= '</p>';
+        echo '</p>';
         foreach ($fulfillment['items'] as $line) {
-            $place .= '<p><label>'.esc_html(implode(' — ', array_filter([$line['title'] ?? null, $line['variantName'] ?? null])))
-                .' <input class="small-text" type="number" min="0" max="'.esc_attr((string) $line['quantity']).'" name="'
-                .esc_attr(self::PLACES.'['.self::INDEX.']['.DispatchForm::LINES.']['.$line['id'].']').'"></label></p>';
+            echo '<p><label>'.esc_html(implode(' — ', array_filter([$line['title'] ?? null, $line['variantName'] ?? null])))
+                .' <input class="small-text" type="number" min="0" step="any" max="'.esc_attr((string) $line['quantity']).'" name="'
+                .esc_attr(self::PLACES.'['.$index.']['.DispatchForm::LINES.']['.$line['id'].']').'"></label></p>';
         }
-        $place .= '</fieldset>';
-        echo '<div data-opotopo-places><p>'.esc_html__('Without places, every unit ships as its own place with the product package.', Plugin::TEXT_DOMAIN).'</p>'
-            .str_replace([self::INDEX, self::NUMBER], ['0', '1'], $place)
-            .'<template>'.$place.'</template></div>'
-            .'<p><button type="button" class="button" data-opotopo-add-place>'.esc_html__('Add place', Plugin::TEXT_DOMAIN).'</button></p>';
+        echo '</fieldset>';
     }
 
     private static function dispatchLabel(string $method): string
     {
         return match (true) {
-            $method === DispatchForm::OWN_DELIVERY => __('Hand over to delivery', Plugin::TEXT_DOMAIN),
-            $method === DispatchForm::PICKUP => __('Ready for pickup', Plugin::TEXT_DOMAIN),
-            default => __('Ship with the carrier', Plugin::TEXT_DOMAIN),
+            $method === DispatchForm::OWN_DELIVERY => __('Hand over to delivery', 'opotopo-seller-api'),
+            $method === DispatchForm::PICKUP => __('Ready for pickup', 'opotopo-seller-api'),
+            default => __('Ship with the carrier', 'opotopo-seller-api'),
         };
     }
 
