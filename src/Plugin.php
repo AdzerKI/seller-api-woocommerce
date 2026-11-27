@@ -3,21 +3,25 @@
 namespace Opotopo\SellerApi\WooCommerce;
 
 use Automattic\WooCommerce\Utilities\FeaturesUtil;
+use Closure;
 use Opotopo\SellerApi\WooCommerce\Admin\OrderPanel;
 use Opotopo\SellerApi\WooCommerce\Admin\SettingsPage;
 use Opotopo\SellerApi\WooCommerce\Catalog\ProductCatalog;
 use Opotopo\SellerApi\WooCommerce\Files\TableFileStore;
 use Opotopo\SellerApi\WooCommerce\Orders\PlatformOrders;
+use Opotopo\SellerApi\WooCommerce\Sync\TableChangeStore;
 use Opotopo\SellerApi\WooCommerce\Sync\TableItemStore;
 use Opotopo\SellerApi\WooCommerce\Webhooks\TableDeliveryStore;
 use OpotopoSellerApiVendor\GuzzleHttp\Client;
 use OpotopoSellerApiVendor\GuzzleHttp\Psr7\HttpFactory;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Files\FileUploader;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\SellerApiClient;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Sync\SyncReport;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Sync\Synchronizer;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\WebhookReceiver;
 use OpotopoSellerApiVendor\Psr\Http\Client\ClientInterface;
 use Throwable;
+use WC_Product;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -28,6 +32,8 @@ final class Plugin
     public const SYNC_HOOK = 'opotopo_seller_api_sync';
 
     public const SCHEDULE_HOOK = 'opotopo_seller_api_scheduled_sync';
+
+    public const CHANGES_HOOK = 'opotopo_seller_api_sync_changes';
 
     public const SYNC_REQUEST = 'opotopo_seller_api_sync';
 
@@ -45,15 +51,23 @@ final class Plugin
 
     public const LOCK = 'sync';
 
+    private const CHANGES_BATCH = 500;
+
     private const PRODUCT_HOOKS = [
         'woocommerce_new_product',
         'woocommerce_update_product',
         'woocommerce_delete_product',
         'woocommerce_trash_product',
+    ];
+
+    private const VARIATION_HOOKS = [
         'woocommerce_new_product_variation',
         'woocommerce_update_product_variation',
-        'woocommerce_delete_product_variation',
+        'woocommerce_before_delete_product_variation',
         'woocommerce_trash_product_variation',
+    ];
+
+    private const STOCK_HOOKS = [
         'woocommerce_product_set_stock',
         'woocommerce_variation_set_stock',
     ];
@@ -65,42 +79,43 @@ final class Plugin
 
     public function sync(): void
     {
-        if (! Settings::configured()) {
-            return;
-        }
-        if (! Lock::acquire(self::LOCK)) {
-            self::queue();
+        $this->run(self::queue(...), fn (Synchronizer $synchronizer) => $synchronizer->run([self::CATALOG => new ProductCatalog]));
+    }
 
-            return;
-        }
-        try {
-            $report = $this->synchronizer()->run([self::CATALOG => new ProductCatalog]);
-            update_option(Settings::REPORT, [
-                'finishedAt' => time(),
-                'created' => $report->created,
-                'updated' => $report->updated,
-                'skipped' => $report->skipped,
-                'archived' => $report->archived,
-                'failed' => count($report->failures),
-            ], false);
-        } catch (Throwable $failure) {
-            update_option(Settings::REPORT, ['finishedAt' => time(), 'error' => $failure->getMessage()], false);
+    public function syncChanges(): void
+    {
+        $changes = new TableChangeStore;
+        $taken = [];
+        $this->run(self::queueChanges(...), function (Synchronizer $synchronizer) use ($changes, &$taken): ?SyncReport {
+            $taken = $changes->take(self::CHANGES_BATCH);
+            if ($taken === []) {
+                return null;
+            }
+            $report = $synchronizer->runKeys(self::CATALOG, new ProductCatalog, array_keys($taken));
+            $changes->done($taken);
 
-            throw $failure;
-        } finally {
-            Lock::release(self::LOCK);
+            return $report;
+        });
+        if (count($taken) === self::CHANGES_BATCH) {
+            self::queueChanges();
         }
+    }
+
+    public static function changed(int $productId): void
+    {
+        (new TableChangeStore)->add($productId);
+        self::queueChanges();
+    }
+
+    public function authorized(WP_REST_Request $request): bool
+    {
+        return self::receiver()->authentic($request->get_body(), self::headers($request));
     }
 
     public function webhook(WP_REST_Request $request): WP_REST_Response
     {
-        $headers = [];
-        foreach (WebhookReceiver::HEADERS as $header) {
-            $headers[$header] = $request->get_header($header);
-        }
         try {
-            $result = (new WebhookReceiver(Settings::webhookSecret(), new TableDeliveryStore))
-                ->receive($request->get_body(), $headers, $this->orders());
+            $result = self::receiver()->receive($request->get_body(), self::headers($request), $this->orders());
         } catch (Throwable $failure) {
             wc_get_logger()->error($failure->getMessage(), ['source' => self::GROUP]);
 
@@ -110,9 +125,29 @@ final class Plugin
         return new WP_REST_Response(null, $result->status());
     }
 
+    private static function receiver(): WebhookReceiver
+    {
+        return new WebhookReceiver(Settings::webhookSecret(), new TableDeliveryStore);
+    }
+
+    private static function headers(WP_REST_Request $request): array
+    {
+        $headers = [];
+        foreach (WebhookReceiver::HEADERS as $header) {
+            $headers[$header] = $request->get_header($header);
+        }
+
+        return $headers;
+    }
+
     public static function queue(): void
     {
         as_enqueue_async_action(self::SYNC_HOOK, [], self::GROUP, true);
+    }
+
+    private static function queueChanges(): void
+    {
+        as_enqueue_async_action(self::CHANGES_HOOK, [], self::GROUP, true);
     }
 
     public function items(): TableItemStore
@@ -139,13 +174,19 @@ final class Plugin
     {
         register_activation_hook($this->file, [Schema::class, 'upgrade']);
         add_action('before_woocommerce_init', fn () => FeaturesUtil::declare_compatibility('custom_order_tables', $this->file, true));
-        add_action('init', fn () => load_plugin_textdomain('opotopo-seller-api', false, dirname(plugin_basename($this->file)).'/languages'));
         add_action('plugins_loaded', [Schema::class, 'upgrade']);
         add_action('action_scheduler_init', [self::class, 'schedule']);
         add_action(self::SYNC_HOOK, [$this, 'sync']);
         add_action(self::SCHEDULE_HOOK, [$this, 'sync']);
+        add_action(self::CHANGES_HOOK, [$this, 'syncChanges']);
         foreach (self::PRODUCT_HOOKS as $hook) {
-            add_action($hook, [self::class, 'queue']);
+            add_action($hook, fn (int $id) => self::changed($id));
+        }
+        foreach (self::VARIATION_HOOKS as $hook) {
+            add_action($hook, fn (int $id) => self::changed(wp_get_post_parent_id($id)));
+        }
+        foreach (self::STOCK_HOOKS as $hook) {
+            add_action($hook, fn (WC_Product $product) => self::changed($product->get_parent_id() ?: $product->get_id()));
         }
         add_filter('woocommerce_get_settings_pages', function (array $pages) {
             $pages[] = new SettingsPage($this);
@@ -159,7 +200,7 @@ final class Plugin
                 register_rest_route(self::REST_NAMESPACE, self::WEBHOOK_ROUTE, [
                     'methods' => 'POST',
                     'callback' => [$this, 'webhook'],
-                    'permission_callback' => '__return_true',
+                    'permission_callback' => [$this, 'authorized'],
                 ]);
             }
         });
@@ -174,6 +215,37 @@ final class Plugin
     {
         if (! as_has_scheduled_action(self::SCHEDULE_HOOK, [], self::GROUP)) {
             as_schedule_recurring_action(time(), HOUR_IN_SECONDS, self::SCHEDULE_HOOK, [], self::GROUP, true);
+        }
+    }
+
+    private function run(Closure $requeue, Closure $work): void
+    {
+        if (! Settings::configured()) {
+            return;
+        }
+        if (! Lock::acquire(self::LOCK)) {
+            $requeue();
+
+            return;
+        }
+        try {
+            $report = $work($this->synchronizer());
+            if ($report !== null) {
+                update_option(Settings::REPORT, [
+                    'finishedAt' => time(),
+                    'created' => $report->created,
+                    'updated' => $report->updated,
+                    'skipped' => $report->skipped,
+                    'archived' => $report->archived,
+                    'failed' => count($report->failures),
+                ], false);
+            }
+        } catch (Throwable $failure) {
+            update_option(Settings::REPORT, ['finishedAt' => time(), 'error' => $failure->getMessage()], false);
+
+            throw $failure;
+        } finally {
+            Lock::release(self::LOCK);
         }
     }
 

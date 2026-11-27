@@ -2,10 +2,10 @@
 
 namespace Opotopo\SellerApi\WooCommerce\Catalog;
 
-use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\CatalogSource;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\KeyedCatalogSource;
 use WC_Product;
 
-final class ProductCatalog implements CatalogSource
+final class ProductCatalog implements KeyedCatalogSource
 {
     public const TYPES = ['simple', 'variable'];
 
@@ -48,14 +48,26 @@ final class ProductCatalog implements CatalogSource
 
     public function records(): iterable
     {
-        $ids = wc_get_products([
+        return $this->select([]);
+    }
+
+    public function recordsOf(array $keys): iterable
+    {
+        $ids = array_values(array_filter(array_map('intval', $keys)));
+
+        return $ids === [] ? [] : $this->select(['include' => $ids]);
+    }
+
+    private function select(array $filter): iterable
+    {
+        $ids = wc_get_products(array_merge([
             'status' => self::STATUS,
             'type' => self::TYPES,
             'limit' => -1,
             'orderby' => 'ID',
             'order' => 'ASC',
             'return' => 'ids',
-        ]);
+        ], $filter));
         foreach (array_chunk($ids, self::PAGE) as $chunk) {
             _prime_post_caches($chunk);
             foreach ($chunk as $id) {

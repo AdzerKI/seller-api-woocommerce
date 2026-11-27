@@ -36,6 +36,10 @@ final class OrderPanel
 
     public const DOCUMENT_REQUEST = 'opotopo_seller_api_document';
 
+    public const NONCE = 'opotopo_order_nonce';
+
+    public const NONCE_ACTION = 'opotopo_seller_api_order';
+
     private const BOX = 'opotopo-fulfillment';
 
     private const SCRIPT = 'opotopo-seller-api-order';
@@ -79,15 +83,19 @@ final class OrderPanel
 
     public function save(int $orderId): void
     {
-        $action = sanitize_key(wp_unslash($_POST[self::ACTION] ?? ''));
+        if (! wp_verify_nonce(sanitize_key(wp_unslash($_POST[self::NONCE] ?? '')), self::NONCE_ACTION)) {
+            return;
+        }
+        $input = (array) wp_unslash($_POST);
+        $action = sanitize_key($input[self::ACTION] ?? '');
         $order = wc_get_order($orderId);
         if (! $order instanceof WC_Order || PlatformOrders::fulfillmentId($order) === '' || ! current_user_can(self::CAPABILITY)) {
             return;
         }
         try {
             match ($action) {
-                self::DISPATCH => $this->dispatch($order),
-                self::CANCEL => $this->plugin->orders()->cancel($order, self::field(self::CANCEL_REASON)),
+                self::DISPATCH => $this->dispatch($order, $input),
+                self::CANCEL => $this->plugin->orders()->cancel($order, self::field($input, self::CANCEL_REASON)),
                 default => null,
             };
         } catch (Throwable $failure) {
@@ -128,7 +136,7 @@ final class OrderPanel
         exit;
     }
 
-    private function dispatch(WC_Order $order): void
+    private function dispatch(WC_Order $order, array $input): void
     {
         $fulfillment = $this->read($order);
         if ($fulfillment === null) {
@@ -138,12 +146,12 @@ final class OrderPanel
             $request = DispatchForm::request(
                 $fulfillment,
                 [
-                    'carrierName' => self::field(self::CARRIER_NAME),
-                    'trackingNumber' => self::field(self::TRACKING_NUMBER),
-                    'trackingUrl' => self::field(self::TRACKING_URL),
-                    DispatchForm::DROP_OFF_POINT => self::field(self::DROP_OFF_POINT),
+                    'carrierName' => self::field($input, self::CARRIER_NAME),
+                    'trackingNumber' => self::field($input, self::TRACKING_NUMBER),
+                    'trackingUrl' => self::field($input, self::TRACKING_URL),
+                    DispatchForm::DROP_OFF_POINT => self::field($input, self::DROP_OFF_POINT),
                 ],
-                array_values((array) wp_unslash($_POST[self::PLACES] ?? [])),
+                array_values((array) map_deep($input[self::PLACES] ?? [], 'sanitize_text_field')),
                 fn (float $weight) => wc_get_weight($weight, self::WEIGHT_UNIT),
                 fn (float $dimension) => wc_get_dimension($dimension, self::DIMENSION_UNIT),
             );
@@ -177,6 +185,7 @@ final class OrderPanel
 
     private function render(WC_Order $order): void
     {
+        wp_nonce_field(self::NONCE_ACTION, self::NONCE, false);
         $fulfillment = $this->read($order);
         if ($fulfillment === null) {
             echo '<div class="notice notice-error inline"><p>'.esc_html(sprintf(
@@ -311,9 +320,9 @@ final class OrderPanel
         };
     }
 
-    private static function field(string $name): ?string
+    private static function field(array $input, string $name): ?string
     {
-        $value = trim(sanitize_text_field(wp_unslash($_POST[$name] ?? '')));
+        $value = trim(sanitize_text_field($input[$name] ?? ''));
 
         return $value === '' ? null : $value;
     }

@@ -10,9 +10,11 @@ final class Schema
 
     public const DELIVERIES = 'opotopo_deliveries';
 
-    public const TABLES = [self::ITEMS, self::FILES, self::DELIVERIES];
+    public const CHANGES = 'opotopo_changes';
 
-    private const VERSION = '1';
+    public const TABLES = [self::ITEMS, self::FILES, self::DELIVERIES, self::CHANGES];
+
+    private const VERSION = '2';
 
     public static function table(string $name): string
     {
@@ -32,6 +34,7 @@ final class Schema
         $items = self::table(self::ITEMS);
         $files = self::table(self::FILES);
         $deliveries = self::table(self::DELIVERIES);
+        $changes = self::table(self::CHANGES);
         dbDelta([
             "CREATE TABLE {$items} (
   id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
@@ -66,6 +69,12 @@ final class Schema
   processed_at bigint(20) unsigned NOT NULL,
   PRIMARY KEY  (webhook_id),
   KEY processed_at (processed_at)
+) {$charset};",
+            "CREATE TABLE {$changes} (
+  model_key varchar(191) NOT NULL,
+  changed_at bigint(20) unsigned NOT NULL,
+  PRIMARY KEY  (model_key),
+  KEY changed_at (changed_at)
 ) {$charset};",
         ]);
         update_option(Settings::SCHEMA, self::VERSION);

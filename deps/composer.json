@@ -6,7 +6,7 @@
     "require": {
         "php": "^8.2",
         "guzzlehttp/guzzle": "^8.3",
-        "opotopo/seller-api": "^1.3"
+        "opotopo/seller-api": "^1.4.0"
     },
     "replace": {
         "symfony/polyfill-php80": "*",
