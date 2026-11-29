@@ -5,7 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.2",
-        "guzzlehttp/guzzle": "^8.3",
+        "guzzlehttp/psr7": "^3.2",
         "opotopo/seller-api": "^1.4.0"
     },
     "replace": {

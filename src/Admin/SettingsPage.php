@@ -30,8 +30,13 @@ final class SettingsPage extends WC_Settings_Page
         }
         check_admin_referer(Plugin::SYNC_REQUEST);
         Plugin::queue();
-        wp_safe_redirect(admin_url('admin.php?page=wc-settings&tab='.self::ID));
+        wp_safe_redirect(self::url());
         exit;
+    }
+
+    public static function url(): string
+    {
+        return admin_url('admin.php?page=wc-settings&tab='.self::ID);
     }
 
     protected function get_settings_for_default_section(): array

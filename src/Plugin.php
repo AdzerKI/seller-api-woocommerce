@@ -8,18 +8,17 @@ use Opotopo\SellerApi\WooCommerce\Admin\OrderPanel;
 use Opotopo\SellerApi\WooCommerce\Admin\SettingsPage;
 use Opotopo\SellerApi\WooCommerce\Catalog\ProductCatalog;
 use Opotopo\SellerApi\WooCommerce\Files\TableFileStore;
+use Opotopo\SellerApi\WooCommerce\Http\WordPressClient;
 use Opotopo\SellerApi\WooCommerce\Orders\PlatformOrders;
 use Opotopo\SellerApi\WooCommerce\Sync\TableChangeStore;
 use Opotopo\SellerApi\WooCommerce\Sync\TableItemStore;
 use Opotopo\SellerApi\WooCommerce\Webhooks\TableDeliveryStore;
-use OpotopoSellerApiVendor\GuzzleHttp\Client;
 use OpotopoSellerApiVendor\GuzzleHttp\Psr7\HttpFactory;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Files\FileUploader;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\SellerApiClient;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Sync\SyncReport;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Sync\Synchronizer;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\WebhookReceiver;
-use OpotopoSellerApiVendor\Psr\Http\Client\ClientInterface;
 use Throwable;
 use WC_Product;
 use WP_REST_Request;
@@ -72,10 +71,7 @@ final class Plugin
         'woocommerce_variation_set_stock',
     ];
 
-    public function __construct(
-        private readonly string $file,
-        private readonly ?ClientInterface $http = null,
-    ) {}
+    public function __construct(private readonly string $file) {}
 
     public function sync(): void
     {
@@ -188,6 +184,10 @@ final class Plugin
         foreach (self::STOCK_HOOKS as $hook) {
             add_action($hook, fn (WC_Product $product) => self::changed($product->get_parent_id() ?: $product->get_id()));
         }
+        add_filter('plugin_action_links_'.plugin_basename($this->file), fn (array $links) => [
+            '<a href="'.esc_url(SettingsPage::url()).'">'.esc_html__('Settings', 'opotopo-seller-api').'</a>',
+            ...$links,
+        ]);
         add_filter('woocommerce_get_settings_pages', function (array $pages) {
             $pages[] = new SettingsPage($this);
 
@@ -260,6 +260,6 @@ final class Plugin
     {
         $factory = new HttpFactory;
 
-        return new SellerApiClient($this->http ?? new Client(['timeout' => self::TIMEOUT]), $factory, $factory, Settings::config());
+        return new SellerApiClient(new WordPressClient($factory, $factory, self::TIMEOUT), $factory, $factory, Settings::config());
     }
 }

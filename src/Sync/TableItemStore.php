@@ -96,7 +96,7 @@ final class TableItemStore implements ItemStore
             'SELECT model_key, sku, error, error_details FROM %i WHERE catalog = %s AND error IS NOT NULL ORDER BY id LIMIT %d',
             Schema::table(Schema::ITEMS),
             $catalog,
-            self::LISTED_FAILURES,
+            ItemStore::LISTED_FAILURES,
         ), ARRAY_A);
     }
 }

@@ -2,7 +2,7 @@
 Contributors: masstech
 Tags: marketplace, catalog sync, product export, orders, stock
 Tested up to: 7.1
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -29,7 +29,7 @@ Setup and field reference: [WooCommerce client guide](https://opotopo.com/en/kno
 
 == External services ==
 
-The plugin connects to the OPOTOPO marketplace API (`https://api.opotopo.com` by default, the "Marketplace address" setting) of OOO MASSTECH, the marketplace operator, using the API key entered in the settings.
+The plugin connects to the OPOTOPO marketplace API (`https://api.opotopo.com` by default, the "Platform address" setting) of OOO MASSTECH, the marketplace operator, using the API key entered in the settings.
 
 * On product, variation and stock changes and on the hourly sync it sends published products: titles, descriptions, prices, SKUs, GTINs, brands, visible attributes, category paths, weights, dimensions, stock quantities, image addresses and downloadable files.
 * On opening and saving a marketplace order in WooCommerce it reads the marketplace order with its drop-off points and sends the chosen fulfillment action with its fields: tracking number, parcels, cancellation reason.
