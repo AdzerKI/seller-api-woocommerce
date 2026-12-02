@@ -2,7 +2,7 @@
 Contributors: masstech
 Tags: marketplace, catalog sync, product export, orders, stock
 Tested up to: 7.1
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: MIT
 License URI: https://opensource.org/license/mit
 

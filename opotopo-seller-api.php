@@ -3,7 +3,7 @@
  * Plugin Name: OPOTOPO Seller API
  * Plugin URI: https://opotopo.com/knowledge/developers/klient-dlya-woocommerce
  * Description: Publishes the WooCommerce catalog on the OPOTOPO marketplace through the Seller API.
- * Version: 1.2.1
+ * Version: 1.2.2
  * Requires at least: 6.7
  * Requires PHP: 8.2
  * Requires Plugins: woocommerce
