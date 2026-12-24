@@ -6,7 +6,15 @@ use Opotopo\SellerApi\WooCommerce\Catalog\VariantRecord;
 use Opotopo\SellerApi\WooCommerce\Lock;
 use Opotopo\SellerApi\WooCommerce\Plugin;
 use Opotopo\SellerApi\WooCommerce\Sync\TableItemStore;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\LogisticsApi;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\CancelFulfillmentRequestDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\CarrierPointResponseDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\DispatchFulfillmentRequestDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\FulfillmentResponseDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\HandOverFulfillmentRequestDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\OrderApi;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Currency;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\DispatchForm;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\SellerApiClient;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\FulfillmentStatusChanged;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\PurchaseCreated;
@@ -34,16 +42,18 @@ final class PlatformOrders
 
     private const LOCK_WAIT = 10;
 
-    private const OWN_DELIVERY = 'COURIER';
-
     private const STATUSES = ['RECEIVED' => 'completed', 'CANCELLED' => 'cancelled'];
 
     private const ACTIVE_STATUS = 'processing';
 
+    private readonly OrderApi $api;
+
     public function __construct(
         private readonly SellerApiClient $client,
         private readonly TableItemStore $items,
-    ) {}
+    ) {
+        $this->api = new OrderApi($client);
+    }
 
     public function __invoke(object $event): void
     {
@@ -75,26 +85,33 @@ final class PlatformOrders
             throw new RuntimeException('Fulfillment '.esc_html($event->fulfillmentId).' is locked');
         }
         try {
-            if (self::order($event->fulfillmentId) === null) {
-                $this->create($this->client->fulfillment($event->fulfillmentId));
+            // OTO-CLI-0168
+            $fulfillment = $this->api->fulfillmentGetById($event->fulfillmentId);
+            $order = self::order($event->fulfillmentId) ?? $this->create($fulfillment);
+            if ($order !== null) {
+                $this->apply($order, $fulfillment->status);
             }
         } finally {
             Lock::release(self::LOCK.$event->fulfillmentId);
         }
     }
 
-    private function create(array $fulfillment): void
+    private function create(FulfillmentResponseDto $fulfillment): ?WC_Order
     {
+        $lines = array_filter($fulfillment['items'], static fn (array $line) => ! isset($line['revokedAt']));
+        if ($lines === []) {
+            return null;
+        }
         $order = new WC_Order;
         $order->set_created_via(self::SOURCE);
         $order->set_currency(Currency::PLATFORM);
         $order->set_payment_method_title(__('OPOTOPO', 'opotopo-seller-api'));
-        foreach ($fulfillment['items'] as $line) {
+        foreach ($lines as $line) {
             $order->add_item($this->line($line));
         }
         $shipping = new WC_Order_Item_Shipping;
         $shipping->set_method_title($fulfillment['tariffCarrierName'] ?? self::method($fulfillment['method']));
-        $shipping->set_total($fulfillment['method'] === self::OWN_DELIVERY ? (string) ($fulfillment['deliveryPrice'] ?? 0) : '0');
+        $shipping->set_total($fulfillment['method'] === DispatchForm::OWN_DELIVERY ? (string) ($fulfillment['deliveryPrice'] ?? 0) : '0');
         $order->add_item($shipping);
         $order->set_shipping_first_name($fulfillment['recipientName'] ?? '');
         $order->set_shipping_phone($fulfillment['recipientPhone'] ?? '');
@@ -103,7 +120,6 @@ final class PlatformOrders
         $order->set_shipping_postcode($fulfillment['deliveryPostalCode'] ?? '');
         $order->set_customer_note($fulfillment['deliveryComment'] ?? '');
         $order->update_meta_data(self::FULFILLMENT_META, $fulfillment['id']);
-        $order->update_meta_data(self::STATUS_META, $fulfillment['status']);
         $order->calculate_totals(false);
         $order->set_date_paid(time());
         $order->set_status(self::ACTIVE_STATUS);
@@ -114,6 +130,8 @@ final class PlatformOrders
             self::method($fulfillment['method']),
             $fulfillment['carrierPointName'] ?? $fulfillment['pickupLocationName'] ?? null,
         ])));
+
+        return $order;
     }
 
     private function line(array $line): WC_Order_Item_Product
@@ -165,7 +183,7 @@ final class PlatformOrders
         if (! $item instanceof WC_Order_Item_Product || $order->get_qty_refunded_for_item($itemId) !== 0) {
             return;
         }
-        wc_create_refund([
+        $refund = wc_create_refund([
             'order_id' => $order->get_id(),
             'amount' => $item->get_total(),
             'reason' => __('Purchase revoked on OPOTOPO', 'opotopo-seller-api'),
@@ -173,31 +191,48 @@ final class PlatformOrders
             'refund_payment' => false,
             'restock_items' => true,
         ]);
+        if (is_wp_error($refund)) {
+            throw new RuntimeException(esc_html($refund->get_error_message()));
+        }
     }
 
-    public function fulfillment(WC_Order $order): array
+    public function fulfillment(WC_Order $order): FulfillmentResponseDto
     {
-        return $this->client->fulfillment(self::fulfillmentId($order));
+        return $this->api->fulfillmentGetById(self::fulfillmentId($order));
     }
 
+    /**
+     * @return list<CarrierPointResponseDto>
+     */
     public function dropOffPoints(WC_Order $order): array
     {
-        return $this->client->dropOffPoints(self::fulfillmentId($order));
+        return $this->api->fulfillmentDropOffPoints(self::fulfillmentId($order));
     }
 
-    public function dispatch(WC_Order $order, array $request): void
+    public function dispatch(WC_Order $order, DispatchFulfillmentRequestDto $request): void
     {
-        $this->apply($order, $this->client->dispatch(self::fulfillmentId($order), $request)['status']);
+        $this->apply($order, $this->api->fulfillmentDispatch(self::fulfillmentId($order), $request)->status);
+    }
+
+    public function handOver(WC_Order $order, string $pickupCode): void
+    {
+        $this->apply($order, $this->api->fulfillmentHandOver(
+            self::fulfillmentId($order),
+            new HandOverFulfillmentRequestDto(['pickupCode' => $pickupCode]),
+        )->status);
     }
 
     public function cancel(WC_Order $order, ?string $reason): void
     {
-        $this->apply($order, $this->client->cancel(self::fulfillmentId($order), $reason)['status']);
+        $this->apply($order, $this->api->fulfillmentCancel(
+            self::fulfillmentId($order),
+            new CancelFulfillmentRequestDto(['reason' => $reason]),
+        )->status);
     }
 
     public function document(string $shipmentId, string $type): StreamInterface
     {
-        return $this->client->shipmentDocument($shipmentId, $type);
+        return (new LogisticsApi($this->client))->document($shipmentId, $type);
     }
 
     public static function fulfillmentId(WC_Order $order): string
@@ -209,7 +244,7 @@ final class PlatformOrders
     {
         $order = self::order($event->fulfillmentId);
         if ($order !== null) {
-            $this->apply($order, $event->status);
+            $this->apply($order, $this->fulfillment($order)->status);
         }
     }
 

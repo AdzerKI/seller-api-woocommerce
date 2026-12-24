@@ -1,6 +1,6 @@
 {
     "name": "opotopo/seller-api-woocommerce",
-    "description": "Выгрузка каталога магазина WooCommerce на площадку ОПОТОПО через Seller API",
+    "description": "Выгрузка каталога магазина WooCommerce на площадку Опотопо через Seller API",
     "type": "wordpress-plugin",
     "license": "MIT",
     "keywords": [
@@ -54,7 +54,7 @@
             "@composer update --no-interaction --no-progress --working-dir=tools",
             "@composer update --no-dev --no-interaction --no-progress --working-dir=deps",
             "@composer reinstall opotopo/seller-api --no-interaction --no-progress --working-dir=deps",
-            "tools/vendor/bin/php-scoper add-prefix --working-dir=deps --output-dir=../vendor-prefixed --force --no-interaction --quiet",
+            "tools/vendor/bin/php-scoper scope --working-dir=deps --output-dir=../vendor-prefixed --force --no-interaction --quiet",
             "@composer dump-autoload --no-dev --classmap-authoritative --no-interaction --working-dir=vendor-prefixed"
         ],
         "post-install-cmd": "@build-deps",

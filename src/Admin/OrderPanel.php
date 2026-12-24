@@ -4,6 +4,7 @@ namespace Opotopo\SellerApi\WooCommerce\Admin;
 
 use Opotopo\SellerApi\WooCommerce\Orders\PlatformOrders;
 use Opotopo\SellerApi\WooCommerce\Plugin;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\FulfillmentResponseDto;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\DispatchForm;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\InvalidPlace;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\MissingTrackingNumber;
@@ -20,6 +21,8 @@ final class OrderPanel
 
     public const DISPATCH = 'dispatch';
 
+    public const HAND_OVER = 'hand_over';
+
     public const CANCEL = 'cancel';
 
     public const CARRIER_NAME = 'opotopo_carrier_name';
@@ -31,6 +34,8 @@ final class OrderPanel
     public const DROP_OFF_POINT = 'opotopo_drop_off_point';
 
     public const PLACES = 'opotopo_places';
+
+    public const PICKUP_CODE = 'opotopo_pickup_code';
 
     public const CANCEL_REASON = 'opotopo_cancel_reason';
 
@@ -95,6 +100,7 @@ final class OrderPanel
         try {
             match ($action) {
                 self::DISPATCH => $this->dispatch($order, $input),
+                self::HAND_OVER => $this->plugin->orders()->handOver($order, (string) self::field($input, self::PICKUP_CODE)),
                 self::CANCEL => $this->plugin->orders()->cancel($order, self::field($input, self::CANCEL_REASON)),
                 default => null,
             };
@@ -168,7 +174,7 @@ final class OrderPanel
         $this->plugin->orders()->dispatch($order, $request);
     }
 
-    private function read(WC_Order $order): ?array
+    private function read(WC_Order $order): ?FulfillmentResponseDto
     {
         $id = $order->get_id();
         if (! array_key_exists($id, $this->fulfillments)) {
@@ -221,6 +227,13 @@ final class OrderPanel
             echo '<p><button type="submit" class="button button-primary" name="'.esc_attr(self::ACTION).'" value="'.esc_attr(self::DISPATCH).'">'
                 .esc_html(self::dispatchLabel($method)).'</button></p>';
         }
+        if (in_array('HAND_OVER', $available, true)) {
+            echo '<p><label for="'.esc_attr(self::PICKUP_CODE).'">'.esc_html__('Buyer pickup code', 'opotopo-seller-api').'</label><br>'
+                .'<input class="regular-text" type="text" inputmode="numeric" autocomplete="off" id="'.esc_attr(self::PICKUP_CODE).'" name="'.esc_attr(self::PICKUP_CODE).'"></p>'
+                .'<p>'.esc_html__('Give the item only after the code is accepted: that is when the payment is charged.', 'opotopo-seller-api').'</p>'
+                .'<p><button type="submit" class="button button-primary" name="'.esc_attr(self::ACTION).'" value="'.esc_attr(self::HAND_OVER).'">'
+                .esc_html__('Hand over by code', 'opotopo-seller-api').'</button></p>';
+        }
         if (in_array('CANCEL', $available, true)) {
             echo '<p><label for="'.esc_attr(self::CANCEL_REASON).'">'.esc_html__('Cancellation reason', 'opotopo-seller-api').'</label><br>'
                 .'<textarea class="large-text" rows="2" id="'.esc_attr(self::CANCEL_REASON).'" name="'.esc_attr(self::CANCEL_REASON).'"></textarea></p>'
@@ -254,7 +267,7 @@ final class OrderPanel
         }
     }
 
-    private function carrier(WC_Order $order, array $fulfillment): void
+    private function carrier(WC_Order $order, FulfillmentResponseDto $fulfillment): void
     {
         try {
             $points = $this->plugin->orders()->dropOffPoints($order);
@@ -282,7 +295,7 @@ final class OrderPanel
             .'<p><button type="button" class="button" data-opotopo-add-place>'.esc_html__('Add place', 'opotopo-seller-api').'</button></p>';
     }
 
-    private static function place(array $fulfillment, string $index, string $number): void
+    private static function place(FulfillmentResponseDto $fulfillment, string $index, string $number): void
     {
         $weightUnit = get_option('woocommerce_weight_unit');
         $dimensionUnit = get_option('woocommerce_dimension_unit');

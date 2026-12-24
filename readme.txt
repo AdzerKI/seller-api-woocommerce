@@ -1,8 +1,8 @@
 === OPOTOPO Seller API ===
 Contributors: masstech
 Tags: marketplace, catalog sync, product export, orders, stock
-Tested up to: 7.1
-Stable tag: 1.2.2
+Tested up to: 7.2
+Stable tag: 1.3.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
