@@ -14,6 +14,12 @@ final class VariantRecord implements ItemRecord
 
     public const PRICE = 'price';
 
+    public const QUANTITY = 'quantity';
+
+    public const STOCK_TRACKED = 'stock_tracked';
+
+    public const ATTRIBUTES = 'attributes';
+
     public const IMAGE = 'image';
 
     public const FILES = 'files';
@@ -40,6 +46,9 @@ final class VariantRecord implements ItemRecord
         return match ($path) {
             self::NAME => $this->name,
             self::PRICE => $this->product->get_price(),
+            self::QUANTITY => $this->quantity(),
+            self::STOCK_TRACKED => $this->quantity() === null ? false : null,
+            self::ATTRIBUTES => $this->attributes(),
             self::IMAGE => Media::url((int) $this->product->get_image_id('edit')),
             self::FILES => $this->product->is_downloadable()
                 ? array_values(array_map(fn ($download) => Media::download($download->get_file()), $this->product->get_downloads()))
@@ -51,5 +60,30 @@ final class VariantRecord implements ItemRecord
     public function file(mixed $entry): FileSource
     {
         return Media::file($entry);
+    }
+
+    private function quantity(): ?int
+    {
+        if (! $this->product->is_in_stock()) {
+            return 0;
+        }
+
+        return $this->product->managing_stock() === true ? max(0, (int) $this->product->get_stock_quantity()) : null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function attributes(): array
+    {
+        if (! $this->product instanceof WC_Product_Variation) {
+            return [];
+        }
+        $attributes = [];
+        foreach (array_keys($this->product->get_attributes()) as $name) {
+            $attributes[Text::plain(wc_attribute_label($name, $this->product))] = Text::plain($this->product->get_attribute($name));
+        }
+
+        return $attributes;
     }
 }

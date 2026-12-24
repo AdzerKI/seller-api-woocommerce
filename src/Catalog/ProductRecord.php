@@ -2,6 +2,7 @@
 
 namespace Opotopo\SellerApi\WooCommerce\Catalog;
 
+use DateTimeInterface;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\ItemRecord;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\Text;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Files\FileSource;
@@ -21,6 +22,10 @@ final class ProductRecord implements ItemRecord
     public const PRICE = 'price';
 
     public const QUANTITY = 'quantity';
+
+    public const QUANTITY_AT = 'quantity_at';
+
+    public const STOCK_TRACKED = 'stock_tracked';
 
     public const BARCODE = 'barcode';
 
@@ -58,7 +63,10 @@ final class ProductRecord implements ItemRecord
 
     private ?array $variations = null;
 
-    public function __construct(private readonly WC_Product $product) {}
+    public function __construct(
+        private readonly WC_Product $product,
+        private readonly DateTimeInterface $readAt,
+    ) {}
 
     public function key(): string
     {
@@ -73,6 +81,8 @@ final class ProductRecord implements ItemRecord
             self::DESCRIPTION => Text::plain($this->product->get_description()),
             self::PRICE => $this->price(),
             self::QUANTITY => $this->quantity(),
+            self::QUANTITY_AT => $this->readAt,
+            self::STOCK_TRACKED => $this->quantity() === null ? false : null,
             self::BARCODE => $this->product->get_global_unique_id(),
             self::BRAND => array_map(fn ($term) => Text::plain($term->name), $this->terms(self::BRAND_TAXONOMY))[0] ?? null,
             self::SHOP_CATEGORY => $this->shopCategory(),
@@ -197,7 +207,7 @@ final class ProductRecord implements ItemRecord
     {
         return array_values(array_filter(
             $this->variations(),
-            fn (WC_Product_Variation $variation) => $variation->is_purchasable() && $variation->is_in_stock(),
+            fn (WC_Product_Variation $variation) => $variation->is_purchasable(),
         ));
     }
 

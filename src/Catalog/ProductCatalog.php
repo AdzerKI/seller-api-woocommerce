@@ -2,6 +2,7 @@
 
 namespace Opotopo\SellerApi\WooCommerce\Catalog;
 
+use DateTimeImmutable;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\KeyedCatalogSource;
 use WC_Product;
 
@@ -25,6 +26,8 @@ final class ProductCatalog implements KeyedCatalogSource
                 'description' => ProductRecord::DESCRIPTION,
                 'price' => ProductRecord::PRICE,
                 'quantity' => ProductRecord::QUANTITY,
+                'quantityAt' => ProductRecord::QUANTITY_AT,
+                'stockTracked' => ProductRecord::STOCK_TRACKED,
                 'barcode' => ProductRecord::BARCODE,
                 'brand' => ProductRecord::BRAND,
             ],
@@ -34,6 +37,9 @@ final class ProductCatalog implements KeyedCatalogSource
                 'each' => ProductRecord::VARIANTS,
                 'name' => VariantRecord::NAME,
                 'price' => VariantRecord::PRICE,
+                'quantity' => VariantRecord::QUANTITY,
+                'stock_tracked' => VariantRecord::STOCK_TRACKED,
+                'attributes' => VariantRecord::ATTRIBUTES,
                 'image' => VariantRecord::IMAGE,
                 'files' => VariantRecord::FILES,
             ],
@@ -69,11 +75,12 @@ final class ProductCatalog implements KeyedCatalogSource
             'return' => 'ids',
         ], $filter));
         foreach (array_chunk($ids, self::PAGE) as $chunk) {
+            $readAt = new DateTimeImmutable;
             _prime_post_caches($chunk);
             foreach ($chunk as $id) {
                 $product = wc_get_product($id);
                 if ($product instanceof WC_Product && $product->get_catalog_visibility() !== self::HIDDEN) {
-                    yield new ProductRecord($product);
+                    yield new ProductRecord($product, $readAt);
                 }
             }
             wp_cache_flush_runtime();
