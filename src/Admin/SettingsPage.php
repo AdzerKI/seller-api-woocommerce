@@ -69,12 +69,23 @@ final class SettingsPage extends WC_Settings_Page
                 'default' => 'yes',
             ],
             [
+                'id' => Settings::PRODUCT_CODE_ATTRIBUTE,
+                'type' => 'select',
+                'title' => __('Product code attribute', 'opotopo-seller-api'),
+                'desc_tip' => __('Global attribute with the TN VED or OKPD 2 code: OPOTOPO needs the code to take payment for products of an organization.', 'opotopo-seller-api'),
+                'default' => '',
+                'options' => ['' => __('Not selected', 'opotopo-seller-api')] + array_column(array_map(
+                    static fn (object $attribute) => [wc_attribute_taxonomy_name($attribute->attribute_name), $attribute->attribute_label],
+                    wc_get_attribute_taxonomies(),
+                ), 1, 0),
+            ],
+            [
                 'id' => Settings::WEBHOOK_SECRET,
                 'type' => 'password',
                 'title' => __('Webhook signing secret', 'opotopo-seller-api'),
                 'desc' => sprintf(
                     /* translators: %s: webhook address of this site */
-                    __('OPOTOPO orders arrive at %s: add it as a webhook with the “New order”, “Purchase revoked” and “Order status changed” events in the “Webhooks” block of the “API” section of your OPOTOPO account.', 'opotopo-seller-api'),
+                    __('OPOTOPO orders arrive at %s: add it as a webhook with the “New order”, “Purchase revoked”, “Order status changed” and “Return status changed” events in the “Webhooks” block of the “API” section of your OPOTOPO account.', 'opotopo-seller-api'),
                     '<code>'.esc_html(Plugin::webhookUrl()).'</code>',
                 ),
             ],
@@ -86,7 +97,6 @@ final class SettingsPage extends WC_Settings_Page
     public function status(): void
     {
         $report = Settings::report();
-        $failures = $this->plugin->items()->failures(Plugin::CATALOG);
         $sync = wp_nonce_url(admin_url('admin-post.php?action='.Plugin::SYNC_REQUEST), Plugin::SYNC_REQUEST);
         echo '<h2>'.esc_html__('Synchronization', 'opotopo-seller-api').'</h2>';
         if ($report === null) {
@@ -113,26 +123,53 @@ final class SettingsPage extends WC_Settings_Page
         if (Settings::configured()) {
             echo '<p><a class="button" href="'.esc_url($sync).'">'.esc_html__('Synchronize now', 'opotopo-seller-api').'</a></p>';
         }
-        if ($failures === []) {
+        $issues = $this->plugin->items()->issues(Plugin::CATALOG);
+        _prime_post_caches(array_map('intval', array_column($issues, 'model_key')), false, false);
+        self::issues(
+            __('Rejected products', 'opotopo-seller-api'),
+            array_filter($issues, static fn (array $issue) => $issue['error'] !== null),
+            static fn (array $issue) => Problem::reason($issue['error'], $issue['error_text'], $issue['error_details']),
+        );
+        self::issues(
+            __('Listed with remarks', 'opotopo-seller-api'),
+            array_filter($issues, static fn (array $issue) => $issue['error'] === null),
+            static fn (array $issue) => self::remarks($issue['remarks']),
+        );
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $issues
+     * @param  callable(array<string, mixed>): string  $reason
+     */
+    private static function issues(string $title, array $issues, callable $reason): void
+    {
+        if ($issues === []) {
             return;
         }
-        echo '<table class="widefat striped"><thead><tr><th>'.esc_html__('Product', 'opotopo-seller-api').'</th><th>'
-            .esc_html__('SKU', 'opotopo-seller-api').'</th><th>'.esc_html__('Error', 'opotopo-seller-api').'</th><th>'
-            .esc_html__('Details', 'opotopo-seller-api').'</th></tr></thead><tbody>';
-        _prime_post_caches(array_map('intval', array_column($failures, 'model_key')), false, false);
-        foreach ($failures as $failure) {
-            $link = get_edit_post_link((int) $failure['model_key']);
-            echo '<tr><td>'.($link ? '<a href="'.esc_url($link).'">'.esc_html(get_the_title((int) $failure['model_key'])).'</a>' : esc_html($failure['model_key']))
-                .'</td><td>'.esc_html($failure['sku']).'</td><td><code>'.esc_html($failure['error']).'</code></td><td>'
-                .esc_html(self::details($failure['error_details'])).'</td></tr>';
+        echo '<h3>'.esc_html($title).'</h3><table class="widefat striped"><thead><tr><th>'.esc_html__('Product', 'opotopo-seller-api').'</th><th>'
+            .esc_html__('SKU', 'opotopo-seller-api').'</th><th>'.esc_html__('Reason', 'opotopo-seller-api').'</th></tr></thead><tbody>';
+        foreach ($issues as $issue) {
+            $link = get_edit_post_link((int) $issue['model_key']);
+            echo '<tr><td>'.($link ? '<a href="'.esc_url($link).'">'.esc_html(get_the_title((int) $issue['model_key'])).'</a>' : esc_html($issue['model_key']))
+                .'</td><td>'.esc_html($issue['sku']).'</td><td>'.esc_html($reason($issue)).'</td></tr>';
         }
         echo '</tbody></table>';
     }
 
-    private static function details(?string $details): string
+    /**
+     * @param  array<string, mixed>  $remarks
+     */
+    private static function remarks(array $remarks): string
     {
-        $decoded = $details === null ? [] : json_decode($details, true);
-
-        return is_array($decoded) ? Problem::details($decoded) : '';
+        return implode(' ', array_filter([
+            isset($remarks['unknownBrand'])
+                /* translators: %s: brand of the product */
+                ? sprintf(__('The OPOTOPO category has no brand “%s”.', 'opotopo-seller-api'), $remarks['unknownBrand'])
+                : null,
+            isset($remarks['unknownAttributes'])
+                /* translators: %s: attribute names */
+                ? sprintf(__('The OPOTOPO category has no attributes: %s.', 'opotopo-seller-api'), implode(', ', $remarks['unknownAttributes']))
+                : null,
+        ]));
     }
 }

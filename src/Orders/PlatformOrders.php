@@ -19,6 +19,7 @@ use OpotopoSellerApiVendor\Opotopo\SellerApi\SellerApiClient;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\FulfillmentStatusChanged;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\PurchaseCreated;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\PurchaseRevoked;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Webhooks\ReturnStatusChanged;
 use OpotopoSellerApiVendor\Psr\Http\Message\StreamInterface;
 use RuntimeException;
 use WC_Order;
@@ -42,7 +43,13 @@ final class PlatformOrders
 
     private const LOCK_WAIT = 10;
 
-    private const STATUSES = ['RECEIVED' => 'completed', 'CANCELLED' => 'cancelled'];
+    private const CANCELLED = 'CANCELLED';
+
+    private const STATUSES = ['RECEIVED' => 'completed', self::CANCELLED => 'cancelled'];
+
+    private const REDUCED_META = '_reduced_stock';
+
+    private const RESTOCKED_META = '_restock_refunded_items';
 
     private const ACTIVE_STATUS = 'processing';
 
@@ -55,13 +62,24 @@ final class PlatformOrders
         $this->api = new OrderApi($client);
     }
 
-    public function __invoke(object $event): void
+    public function __invoke(PurchaseCreated|PurchaseRevoked|FulfillmentStatusChanged|ReturnStatusChanged $event): void
     {
-        match (true) {
-            $event instanceof PurchaseCreated => $this->purchased($event),
-            $event instanceof PurchaseRevoked => $this->revoked($event),
-            $event instanceof FulfillmentStatusChanged => $this->changed($event),
-        };
+        $fulfillmentId = $event instanceof PurchaseRevoked ? self::fulfillmentOf($event->purchaseId) : $event->fulfillmentId;
+        if ($fulfillmentId === null) {
+            return;
+        }
+        self::locked($fulfillmentId, function () use ($event, $fulfillmentId): void {
+            $order = self::order($fulfillmentId);
+            if ($order === null && ! $event instanceof PurchaseCreated) {
+                return;
+            }
+            // OTO-CLI-0168
+            $fulfillment = $this->api->fulfillmentGetById($fulfillmentId);
+            $order ??= $this->create($fulfillment);
+            if ($order !== null) {
+                $this->follow($order, $fulfillment);
+            }
+        });
     }
 
     public static function order(string $fulfillmentId): ?WC_Order
@@ -76,23 +94,28 @@ final class PlatformOrders
         return $orders[0] ?? null;
     }
 
-    private function purchased(PurchaseCreated $event): void
+    private static function fulfillmentOf(string $purchaseId): ?string
     {
-        if ($event->fulfillmentId === null) {
-            return;
-        }
-        if (! Lock::acquire(self::LOCK.$event->fulfillmentId, self::LOCK_WAIT)) {
-            throw new RuntimeException('Fulfillment '.esc_html($event->fulfillmentId).' is locked');
+        global $wpdb;
+        $itemId = (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT order_item_id FROM {$wpdb->prefix}woocommerce_order_itemmeta WHERE meta_key = %s AND meta_value = %s ORDER BY order_item_id LIMIT 1",
+            self::PURCHASE_META,
+            $purchaseId,
+        ));
+        $order = $itemId === 0 ? null : wc_get_order(wc_get_order_id_by_order_item_id($itemId));
+
+        return $order instanceof WC_Order ? self::fulfillmentId($order) : null;
+    }
+
+    private static function locked(string $fulfillmentId, callable $work): void
+    {
+        if (! Lock::acquire(self::LOCK.$fulfillmentId, self::LOCK_WAIT)) {
+            throw new RuntimeException('Fulfillment '.esc_html($fulfillmentId).' is locked');
         }
         try {
-            // OTO-CLI-0168
-            $fulfillment = $this->api->fulfillmentGetById($event->fulfillmentId);
-            $order = self::order($event->fulfillmentId) ?? $this->create($fulfillment);
-            if ($order !== null) {
-                $this->apply($order, $fulfillment->status);
-            }
+            $work();
         } finally {
-            Lock::release(self::LOCK.$event->fulfillmentId);
+            Lock::release(self::LOCK.$fulfillmentId);
         }
     }
 
@@ -131,7 +154,7 @@ final class PlatformOrders
             $fulfillment['carrierPointName'] ?? $fulfillment['pickupLocationName'] ?? null,
         ])));
 
-        return $order;
+        return wc_get_order($order->get_id());
     }
 
     private function line(array $line): WC_Order_Item_Product
@@ -170,29 +193,63 @@ final class PlatformOrders
         return $product;
     }
 
-    private function revoked(PurchaseRevoked $event): void
+    /**
+     * @return iterable<int, array{WC_Order_Item_Product, array}>
+     */
+    private static function purchases(WC_Order $order, FulfillmentResponseDto $fulfillment): iterable
     {
-        global $wpdb;
-        $itemId = (int) $wpdb->get_var($wpdb->prepare(
-            "SELECT order_item_id FROM {$wpdb->prefix}woocommerce_order_itemmeta WHERE meta_key = %s AND meta_value = %s LIMIT 1",
-            self::PURCHASE_META,
-            $event->purchaseId,
-        ));
-        $order = $itemId === 0 ? null : wc_get_order(wc_get_order_id_by_order_item_id($itemId));
-        $item = $order instanceof WC_Order ? $order->get_item($itemId) : null;
-        if (! $item instanceof WC_Order_Item_Product || $order->get_qty_refunded_for_item($itemId) !== 0) {
+        $lines = array_column($fulfillment['items'], null, 'id');
+        foreach ($order->get_items() as $itemId => $item) {
+            $line = $lines[$item->get_meta(self::PURCHASE_META)] ?? null;
+            if ($line !== null) {
+                yield $itemId => [$item, $line];
+            }
+        }
+    }
+
+    // OTO-CLI-0171
+    private function refund(WC_Order $order, FulfillmentResponseDto $fulfillment): void
+    {
+        $refunds = [];
+        foreach (self::purchases($order, $fulfillment) as $itemId => [$item, $line]) {
+            $share = min(1, $line['refundedQuantity'] / $line['quantity']);
+            $quantity = wc_stock_amount($line['refundedQuantity']) - abs($order->get_qty_refunded_for_item($itemId));
+            $total = round($item->get_total() * $share - $order->get_total_refunded_for_item($itemId), wc_get_price_decimals());
+            if ($quantity > 0 || $total > 0) {
+                $refunds[$itemId] = ['qty' => max(0, $quantity), 'refund_total' => max(0, $total)];
+            }
+        }
+        if ($refunds === []) {
             return;
         }
         $refund = wc_create_refund([
             'order_id' => $order->get_id(),
-            'amount' => $item->get_total(),
-            'reason' => __('Purchase revoked on OPOTOPO', 'opotopo-seller-api'),
-            'line_items' => [$itemId => ['qty' => $item->get_quantity(), 'refund_total' => $item->get_total()]],
+            'amount' => min(array_sum(array_column($refunds, 'refund_total')), (float) $order->get_remaining_refund_amount()),
+            'reason' => __('Refunded on OPOTOPO', 'opotopo-seller-api'),
+            'line_items' => $refunds,
             'refund_payment' => false,
-            'restock_items' => true,
+            'restock_items' => false,
         ]);
         if (is_wp_error($refund)) {
             throw new RuntimeException(esc_html($refund->get_error_message()));
+        }
+    }
+
+    // OTO-CLI-0171
+    private function restock(WC_Order $order, FulfillmentResponseDto $fulfillment): void
+    {
+        $returned = [];
+        foreach (self::purchases($order, $fulfillment) as $itemId => [$item, $line]) {
+            $quantity = min(
+                wc_stock_amount($line['restockedQuantity']) - (int) $item->get_meta(self::RESTOCKED_META),
+                (int) $item->get_meta(self::REDUCED_META),
+            );
+            if ($quantity > 0) {
+                $returned[$itemId] = ['qty' => $quantity];
+            }
+        }
+        if ($returned !== []) {
+            wc_restock_refunded_items($order, $returned);
         }
     }
 
@@ -211,23 +268,32 @@ final class PlatformOrders
 
     public function dispatch(WC_Order $order, DispatchFulfillmentRequestDto $request): void
     {
-        $this->apply($order, $this->api->fulfillmentDispatch(self::fulfillmentId($order), $request)->status);
+        $this->advance($order, fn (string $fulfillmentId) => $this->api->fulfillmentDispatch($fulfillmentId, $request));
     }
 
     public function handOver(WC_Order $order, string $pickupCode): void
     {
-        $this->apply($order, $this->api->fulfillmentHandOver(
-            self::fulfillmentId($order),
+        $this->advance($order, fn (string $fulfillmentId) => $this->api->fulfillmentHandOver(
+            $fulfillmentId,
             new HandOverFulfillmentRequestDto(['pickupCode' => $pickupCode]),
-        )->status);
+        ));
     }
 
     public function cancel(WC_Order $order, ?string $reason): void
     {
-        $this->apply($order, $this->api->fulfillmentCancel(
-            self::fulfillmentId($order),
+        $this->advance($order, fn (string $fulfillmentId) => $this->api->fulfillmentCancel(
+            $fulfillmentId,
             new CancelFulfillmentRequestDto(['reason' => $reason]),
-        )->status);
+        ));
+    }
+
+    private function advance(WC_Order $order, callable $action): void
+    {
+        $fulfillmentId = self::fulfillmentId($order);
+        self::locked($fulfillmentId, function () use ($order, $action, $fulfillmentId): void {
+            $fulfillment = $action($fulfillmentId);
+            $this->follow(wc_get_order($order->get_id()), $fulfillment);
+        });
     }
 
     public function document(string $shipmentId, string $type): StreamInterface
@@ -240,19 +306,25 @@ final class PlatformOrders
         return (string) $order->get_meta(self::FULFILLMENT_META);
     }
 
-    private function changed(FulfillmentStatusChanged $event): void
+    private function follow(WC_Order $order, FulfillmentResponseDto $fulfillment): void
     {
-        $order = self::order($event->fulfillmentId);
-        if ($order !== null) {
-            $this->apply($order, $this->fulfillment($order)->status);
+        $status = $fulfillment->status;
+        $changed = $order->get_meta(self::STATUS_META) !== $status;
+        if ($status !== self::CANCELLED) {
+            if ($changed) {
+                $this->apply($order, $status);
+            }
+            $this->refund($order, $fulfillment);
+            $this->restock($order, $fulfillment);
+        } elseif ($changed) {
+            $this->restock($order, $fulfillment);
+            $order->get_data_store()->set_stock_reduced($order, false);
+            $this->apply($order, $status);
         }
     }
 
     private function apply(WC_Order $order, string $status): void
     {
-        if ($order->get_meta(self::STATUS_META) === $status) {
-            return;
-        }
         $order->update_meta_data(self::STATUS_META, $status);
         $order->set_status(
             self::STATUSES[$status] ?? self::ACTIVE_STATUS,

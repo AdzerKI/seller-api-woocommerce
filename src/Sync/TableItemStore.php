@@ -35,8 +35,10 @@ final class TableItemStore implements ItemStore
                     $row['advertisement_id'],
                     $row['fingerprint'],
                     $row['error'],
-                    $row['error_details'] === null ? null : json_decode($row['error_details'], true, flags: JSON_THROW_ON_ERROR),
+                    self::decoded($row['error_details']),
                     $row['synced_at'] === null ? null : new DateTimeImmutable($row['synced_at'], new DateTimeZone('UTC')),
+                    $row['error_text'],
+                    self::decoded($row['remarks']),
                 );
             }
         } while (count($rows) === self::PAGE);
@@ -54,8 +56,10 @@ final class TableItemStore implements ItemStore
             'advertisement_id' => $state->advertisementId,
             'fingerprint' => $state->fingerprint,
             'error' => $state->error,
-            'error_details' => $state->errorDetails === null ? null : json_encode($state->errorDetails, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            'error_details' => self::encoded($state->errorDetails),
             'synced_at' => $state->syncedAt?->setTimezone(new DateTimeZone('UTC'))->format(self::DATETIME),
+            'error_text' => $state->errorText,
+            'remarks' => self::encoded($state->remarks),
         ]);
     }
 
@@ -86,17 +90,30 @@ final class TableItemStore implements ItemStore
     }
 
     /**
-     * @return list<array{model_key: string, sku: string, error: string, error_details: ?string}>
+     * @return list<array{model_key: string, sku: string, error: ?string, error_details: ?array, error_text: ?string, remarks: ?array}>
      */
-    public function failures(string $catalog): array
+    public function issues(string $catalog): array
     {
         global $wpdb;
 
-        return $wpdb->get_results($wpdb->prepare(
-            'SELECT model_key, sku, error, error_details FROM %i WHERE catalog = %s AND error IS NOT NULL ORDER BY id LIMIT %d',
-            Schema::table(Schema::ITEMS),
-            $catalog,
-            ItemStore::LISTED_FAILURES,
-        ), ARRAY_A);
+        return array_map(
+            static fn (array $row) => ['error_details' => self::decoded($row['error_details']), 'remarks' => self::decoded($row['remarks'])] + $row,
+            $wpdb->get_results($wpdb->prepare(
+                'SELECT model_key, sku, error, error_details, error_text, remarks FROM %i WHERE catalog = %s AND (error IS NOT NULL OR remarks IS NOT NULL) ORDER BY error IS NULL, id LIMIT %d',
+                Schema::table(Schema::ITEMS),
+                $catalog,
+                ItemStore::LISTED_FAILURES,
+            ), ARRAY_A),
+        );
+    }
+
+    private static function encoded(?array $value): ?string
+    {
+        return $value === null ? null : json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    }
+
+    private static function decoded(?string $value): ?array
+    {
+        return $value === null ? null : json_decode($value, true, flags: JSON_THROW_ON_ERROR);
     }
 }

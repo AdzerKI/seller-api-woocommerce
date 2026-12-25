@@ -14,13 +14,24 @@ final class Settings
 
     public const PUBLISH = 'opotopo_seller_api_publish';
 
+    public const PRODUCT_CODE_ATTRIBUTE = 'opotopo_seller_api_product_code_attribute';
+
     public const WEBHOOK_SECRET = 'opotopo_seller_api_webhook_secret';
 
     public const REPORT = 'opotopo_seller_api_report';
 
     public const SCHEMA = 'opotopo_seller_api_schema';
 
-    public const OPTIONS = [self::URL, self::KEY, self::ORGANIZATION, self::PUBLISH, self::WEBHOOK_SECRET, self::REPORT, self::SCHEMA];
+    public const OPTIONS = [
+        self::URL,
+        self::KEY,
+        self::ORGANIZATION,
+        self::PUBLISH,
+        self::PRODUCT_CODE_ATTRIBUTE,
+        self::WEBHOOK_SECRET,
+        self::REPORT,
+        self::SCHEMA,
+    ];
 
     public const DEFAULT_URL = 'https://api.opotopo.com';
 
@@ -40,7 +51,13 @@ final class Settings
             self::key(),
             $organization === '' ? null : $organization,
             get_option(self::PUBLISH, self::YES) === self::YES,
+            language: str_replace('_', '-', get_locale()),
         );
+    }
+
+    public static function productCodeAttribute(): string
+    {
+        return (string) get_option(self::PRODUCT_CODE_ATTRIBUTE, '');
     }
 
     public static function webhookSecret(): string

@@ -3,6 +3,7 @@
 namespace Opotopo\SellerApi\WooCommerce\Catalog;
 
 use DateTimeInterface;
+use Opotopo\SellerApi\WooCommerce\Settings;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\ItemRecord;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Catalog\Text;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Files\FileSource;
@@ -48,6 +49,8 @@ final class ProductRecord implements ItemRecord
     public const WIDTH = 'width';
 
     public const HEIGHT = 'height';
+
+    public const PRODUCT_CODE = 'product_code';
 
     private const WEIGHT_UNIT = 'g';
 
@@ -97,6 +100,7 @@ final class ProductRecord implements ItemRecord
             self::LENGTH => $this->size(fn (WC_Product $product) => wc_get_dimension((float) $product->get_length(), self::DIMENSION_UNIT)),
             self::WIDTH => $this->size(fn (WC_Product $product) => wc_get_dimension((float) $product->get_width(), self::DIMENSION_UNIT)),
             self::HEIGHT => $this->size(fn (WC_Product $product) => wc_get_dimension((float) $product->get_height(), self::DIMENSION_UNIT)),
+            self::PRODUCT_CODE => $this->productCode(),
             default => null,
         };
     }
@@ -154,14 +158,22 @@ final class ProductRecord implements ItemRecord
         return array_map(fn (int $id) => Text::plain(get_term($id, self::CATEGORY_TAXONOMY)->name), $best);
     }
 
+    private function productCode(): ?string
+    {
+        $attribute = Settings::productCodeAttribute();
+
+        return $attribute === '' ? null : Text::plain($this->product->get_attribute($attribute));
+    }
+
     /**
      * @return array<string, string>
      */
     private function attributes(): array
     {
         $attributes = [];
+        $productCode = Settings::productCodeAttribute();
         foreach ($this->product->get_attributes() as $attribute) {
-            if (! $attribute instanceof WC_Product_Attribute || ! $attribute->get_visible() || $attribute->get_variation()) {
+            if (! $attribute instanceof WC_Product_Attribute || ! $attribute->get_visible() || $attribute->get_variation() || $attribute->get_name() === $productCode) {
                 continue;
             }
             $values = $attribute->is_taxonomy()

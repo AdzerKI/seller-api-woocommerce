@@ -49,6 +49,7 @@ final class ProductCatalog implements KeyedCatalogSource
                 'width' => ProductRecord::WIDTH,
                 'height' => ProductRecord::HEIGHT,
             ],
+            'product_card' => ['code' => ProductRecord::PRODUCT_CODE],
         ];
     }
 

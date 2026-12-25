@@ -2,7 +2,7 @@
 Contributors: masstech
 Tags: marketplace, catalog sync, product export, orders, stock
 Tested up to: 7.2
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 License: MIT
 License URI: https://opensource.org/license/mit
 
@@ -17,7 +17,7 @@ The plugin keeps WooCommerce products listed on the OPOTOPO marketplace through 
 * syncs on every product and stock change and runs a full sync hourly
 * turns marketplace purchases into paid WooCommerce orders and follows the marketplace order status
 * fulfills marketplace orders from the WooCommerce order screen: handover with a tracking number, pickup readiness, cancellation, shipment by a marketplace carrier
-* refunds withdrawn purchases with stock returned
+* refunds accepted returns and withdrawn purchases, restocks the goods that came back
 
 Setup and field reference: [WooCommerce client guide](https://opotopo.com/en/knowledge/developers/klient-dlya-woocommerce). Source code: [github.com/AdzerKI/seller-api-woocommerce](https://github.com/AdzerKI/seller-api-woocommerce).
 
@@ -31,9 +31,9 @@ Setup and field reference: [WooCommerce client guide](https://opotopo.com/en/kno
 
 The plugin connects to the OPOTOPO marketplace API (`https://api.opotopo.com` by default, the "Platform address" setting) of OOO MASSTECH, the marketplace operator, using the API key entered in the settings.
 
-* On product, variation and stock changes and on the hourly sync it sends published products: titles, descriptions, prices, SKUs, GTINs, brands, visible attributes, category paths, weights, dimensions, stock quantities, image addresses and downloadable files.
+* On product, variation and stock changes and on the hourly sync it sends published products: titles, descriptions, prices, SKUs, GTINs, TN VED or OKPD 2 codes, brands, visible attributes, category paths, weights, dimensions, stock quantities, image addresses and downloadable files.
 * On opening and saving a marketplace order in WooCommerce it reads the marketplace order with its drop-off points and sends the chosen fulfillment action with its fields: tracking number, parcels, cancellation reason.
-* The marketplace sends purchase, withdrawal and order status webhooks with order lines and the recipient name, phone and delivery address to the store webhook address.
+* The marketplace sends purchase, withdrawal, order status and return status webhooks with order lines and the recipient name, phone and delivery address to the store webhook address.
 
 Terms of use: https://opotopo.com/en/terms. Privacy policy: https://opotopo.com/en/privacy.
 

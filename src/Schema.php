@@ -14,7 +14,7 @@ final class Schema
 
     public const TABLES = [self::ITEMS, self::FILES, self::DELIVERIES, self::CHANGES];
 
-    private const VERSION = '2';
+    private const VERSION = '3';
 
     public static function table(string $name): string
     {
@@ -46,6 +46,8 @@ final class Schema
   error varchar(64) DEFAULT NULL,
   error_details longtext DEFAULT NULL,
   synced_at datetime DEFAULT NULL,
+  error_text text DEFAULT NULL,
+  remarks longtext DEFAULT NULL,
   PRIMARY KEY  (id),
   UNIQUE KEY catalog_model_key (catalog,model_key),
   KEY advertisement_id (advertisement_id)
