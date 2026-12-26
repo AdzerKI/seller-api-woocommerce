@@ -5,6 +5,7 @@ namespace Opotopo\SellerApi\WooCommerce\Admin;
 use Opotopo\SellerApi\WooCommerce\Orders\PlatformOrders;
 use Opotopo\SellerApi\WooCommerce\Plugin;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Api\Model\FulfillmentResponseDto;
+use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\CourierDay;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\DispatchForm;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\InvalidPlace;
 use OpotopoSellerApiVendor\Opotopo\SellerApi\Orders\MissingTrackingNumber;
@@ -33,6 +34,10 @@ final class OrderPanel
 
     public const DROP_OFF_POINT = 'opotopo_drop_off_point';
 
+    public const COURIER_DATE = 'opotopo_courier_date';
+
+    public const COURIER_DAYS = 'opotopo_courier_days';
+
     public const PLACES = 'opotopo_places';
 
     public const PICKUP_CODE = 'opotopo_pickup_code';
@@ -49,7 +54,7 @@ final class OrderPanel
 
     private const SCRIPT = 'opotopo-seller-api-order';
 
-    private const SCRIPT_PATH = 'assets/order.js';
+    private const SCRIPT_PATH = 'vendor-prefixed/vendor/opotopo/seller-api/assets/dispatch-form.js';
 
     private const CAPABILITY = 'edit_shop_orders';
 
@@ -156,6 +161,8 @@ final class OrderPanel
                     'trackingNumber' => self::field($input, self::TRACKING_NUMBER),
                     'trackingUrl' => self::field($input, self::TRACKING_URL),
                     DispatchForm::DROP_OFF_POINT => self::field($input, self::DROP_OFF_POINT),
+                    DispatchForm::COURIER_DATE => self::field($input, self::COURIER_DATE),
+                    DispatchForm::COURIER_DAYS => (array) map_deep($input[self::COURIER_DAYS] ?? [], 'sanitize_text_field'),
                 ],
                 array_values((array) map_deep($input[self::PLACES] ?? [], 'sanitize_text_field')),
                 fn (float $weight) => wc_get_weight($weight, self::WEIGHT_UNIT),
@@ -273,26 +280,69 @@ final class OrderPanel
             $points = $this->plugin->orders()->dropOffPoints($order);
         } catch (Throwable $failure) {
             $points = [];
-            echo '<div class="notice notice-warning inline"><p>'.esc_html(sprintf(
-                /* translators: %s: reason the drop-off points could not be read */
-                __('Drop-off points could not be read: %s', 'opotopo-seller-api'),
-                Problem::message($failure),
-            )).'</p></div>';
+            /* translators: %s: reason the drop-off points could not be read */
+            self::warning(sprintf(__('Drop-off points could not be read: %s', 'opotopo-seller-api'), Problem::message($failure)));
         }
-        echo '<p><label for="'.esc_attr(self::DROP_OFF_POINT).'">'.esc_html__('Hand over to the carrier', 'opotopo-seller-api').'</label><br>'
-            .'<select id="'.esc_attr(self::DROP_OFF_POINT).'" name="'.esc_attr(self::DROP_OFF_POINT).'">'
-            .'<option value="">'.esc_html__('Carrier courier pickup', 'opotopo-seller-api').'</option>';
+        try {
+            $days = $this->plugin->orders()->courierDays($order);
+        } catch (Throwable $failure) {
+            $days = null;
+            /* translators: %s: reason the courier pickup days could not be read */
+            self::warning(sprintf(__('Courier pickup days could not be read, the courier will come on the nearest day: %s', 'opotopo-seller-api'), Problem::message($failure)));
+        }
+        if ($days === []) {
+            self::warning(__('The carrier does not collect from your sender address: choose a drop-off point.', 'opotopo-seller-api'));
+        }
+        wp_enqueue_script(self::SCRIPT, $this->plugin->url(self::SCRIPT_PATH), [], $this->plugin->version(), true);
+        echo '<div data-opotopo-dispatch><p><label for="'.esc_attr(self::DROP_OFF_POINT).'">'.esc_html__('Hand over to the carrier', 'opotopo-seller-api').'</label><br>'
+            .'<select id="'.esc_attr(self::DROP_OFF_POINT).'" name="'.esc_attr(self::DROP_OFF_POINT).'" autocomplete="off" data-opotopo-drop-off>';
+        if ($days !== []) {
+            echo '<option value="">'.esc_html__('Carrier courier pickup', 'opotopo-seller-api').'</option>';
+        }
         foreach ($points as $point) {
             echo '<option value="'.esc_attr($point['externalId']).'">'.esc_html(implode(' — ', array_filter([$point['name'] ?? null, $point['addressLine'] ?? null]))).'</option>';
         }
         echo '</select></p>';
-        wp_enqueue_script(self::SCRIPT, $this->plugin->url(self::SCRIPT_PATH), [], $this->plugin->version(), true);
+        if ($days) {
+            self::courier($days);
+        }
         echo '<div data-opotopo-places><p>'.esc_html__('Without places, every unit ships as its own place with the product package.', 'opotopo-seller-api').'</p>';
         self::place($fulfillment, '0', '1');
         echo '<template>';
         self::place($fulfillment, self::INDEX, self::NUMBER);
         echo '</template></div>'
-            .'<p><button type="button" class="button" data-opotopo-add-place>'.esc_html__('Add place', 'opotopo-seller-api').'</button></p>';
+            .'<p><button type="button" class="button" data-opotopo-add-place>'.esc_html__('Add place', 'opotopo-seller-api').'</button></p></div>';
+    }
+
+    private static function warning(string $text): void
+    {
+        echo '<div class="notice notice-warning inline"><p>'.esc_html($text).'</p></div>';
+    }
+
+    /**
+     * @param  non-empty-list<CourierDay>  $days
+     */
+    private static function courier(array $days): void
+    {
+        echo '<div data-opotopo-courier><p><label for="'.esc_attr(self::COURIER_DATE).'">'.esc_html__('Courier pickup day', 'opotopo-seller-api').'</label><br>'
+            .'<select id="'.esc_attr(self::COURIER_DATE).'" name="'.esc_attr(self::COURIER_DATE).'" autocomplete="off" data-opotopo-courier-date>';
+        foreach ($days as $day) {
+            echo '<option value="'.esc_attr($day->date).'">'.esc_html(mysql2date(get_option('date_format'), $day->date)).'</option>';
+        }
+        echo '</select></p>';
+        foreach ($days as $index => $day) {
+            echo '<p data-opotopo-courier-day="'.esc_attr($day->date).'"'.($index === 0 ? '' : ' hidden').'>';
+            foreach (DispatchForm::COURIER_HOURS as $edge) {
+                echo '<label>'.esc_html($edge === DispatchForm::COURIER_FROM ? __('From', 'opotopo-seller-api') : __('To', 'opotopo-seller-api'))
+                    .' <select name="'.esc_attr(self::COURIER_DAYS.'['.$day->date.']['.$edge.']').'" autocomplete="off">';
+                foreach ($day->hours[$edge] as $time) {
+                    echo '<option'.selected($time, $day->proposed[$edge], false).'>'.esc_html($time).'</option>';
+                }
+                echo '</select></label> ';
+            }
+            echo '</p>';
+        }
+        echo '</div>';
     }
 
     private static function place(FulfillmentResponseDto $fulfillment, string $index, string $number): void
